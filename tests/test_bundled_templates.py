@@ -24,9 +24,7 @@ _CONFIG_INPUT_RE = re.compile(
     r'^[ \t]*#?[ \t]*input[ \t]*=[ \t]*"([^"]+)"', re.MULTILINE
 )
 
-_HYPRLAND_KEYS = {"background", "foreground", "cursor"} | {
-    f"color{i}" for i in range(16)
-}
+_SCHEME_KEYS = {"background", "foreground", "cursor"} | {f"color{i}" for i in range(16)}
 _HYPRLAND_RGBA = r"rgba\([0-9a-fA-F]{8}\)"
 
 
@@ -60,7 +58,7 @@ def test_hyprland_templates_write_rgba_colors(
 ):
     text = _render_bundled(sample_scheme, name)
     entries = dict(re.findall(entry_re, text, re.MULTILINE))
-    assert set(entries) == _HYPRLAND_KEYS
+    assert set(entries) == _SCHEME_KEYS
     bad = {
         key: value
         for key, value in entries.items()
@@ -69,6 +67,16 @@ def test_hyprland_templates_write_rgba_colors(
     assert not bad, f"{name} has colors Hyprland cannot read: {bad}"
     assert len(re.findall(r"^return \{", text, re.MULTILINE)) == table_returns
     assert text.count("{") == text.count("}")
+
+
+# Waybar is GTK 3, whose CSS has @define-color but no custom properties or :root.
+def test_waybar_colors_use_gtk_define_color(sample_scheme):
+    text = _render_bundled(sample_scheme, "waybar-colors.css")
+    names = re.findall(r"^@define-color (\w+) #[0-9a-fA-F]{6};$", text, re.MULTILINE)
+    assert sorted(names) == sorted(_SCHEME_KEYS)
+    assert len(re.findall(r"^@define-color", text, re.MULTILINE)) == len(names)
+    assert not re.search(r"^\s*--", text, re.MULTILINE)
+    assert ":root" not in text
 
 
 def test_config_inputs_exist_in_templates():
