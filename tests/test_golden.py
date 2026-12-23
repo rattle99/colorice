@@ -10,7 +10,14 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from golden_helpers import IMAGES, METHODS, make_palette, write_images
+from golden_helpers import (
+    ASSIGNMENTS,
+    IMAGES,
+    METHODS,
+    MODES,
+    make_palette,
+    write_images,
+)
 
 from colorice.extraction import load_and_resize
 from colorice.moods import MoodRegistry
@@ -18,8 +25,6 @@ from colorice.oklab import srgb_to_oklab
 
 SNAPSHOT = Path(__file__).parent / "golden" / "palettes.json"
 MOODS = MoodRegistry.list_names()
-MODES = {"dark": False, "light": True}
-ASSIGNMENTS = {"aesthetic": False, "semantic": True}
 
 # A last-digit floating-point difference between platforms can move a channel
 # across a rounding edge.
@@ -32,27 +37,29 @@ STABLE_DISTANCE = 0.02
 PIXEL_DISTANCE = 0.01
 SPAN_FRACTION = 0.75
 
-# (image, method, stable). Stable means the extracted colours moved less than
+# (image, method). Stable means the extracted colours moved less than
 # STABLE_DISTANCE across five clustering seeds after nearest matching; each
 # comment gives that spread. Region extraction does not use the seed, and its
 # colours did not move under 1e-6 relative pixel noise either.
-_EXTRACTION_CASES = [
+_UNSTABLE_EXTRACTIONS = [
     # 0.000 over five seeds, but 0.16 on 7 of 60: the eighth pick hangs on a
     # gap of 4.5e-05, so it is treated as unstable.
-    ("blocks", "cluster", False),
-    ("gradient", "cluster", False),  # 0.064
-    ("gray", "cluster", False),  # 0.083
-    ("single_hue", "cluster", False),  # 0.034
-    ("dark", "cluster", False),  # 0.046
-    ("pastel", "cluster", True),  # 0.009
-    ("sky", "cluster", True),  # 0.000
-    ("blocks", "segment", True),  # 0.000
-    ("gradient", "segment", True),  # 0.000
-    ("gray", "segment", True),  # 0.000
-    ("single_hue", "segment", True),  # 0.000
-    ("dark", "segment", True),  # 0.000
-    ("pastel", "segment", True),  # 0.000
-    ("sky", "segment", True),  # 0.000
+    ("blocks", "cluster"),
+    ("gradient", "cluster"),  # 0.064
+    ("gray", "cluster"),  # 0.083
+    ("single_hue", "cluster"),  # 0.034
+    ("dark", "cluster"),  # 0.046
+]
+_STABLE_EXTRACTIONS = [
+    ("pastel", "cluster"),  # 0.009
+    ("sky", "cluster"),  # 0.000
+    ("blocks", "segment"),  # 0.000
+    ("gradient", "segment"),  # 0.000
+    ("gray", "segment"),  # 0.000
+    ("single_hue", "segment"),  # 0.000
+    ("dark", "segment"),  # 0.000
+    ("pastel", "segment"),  # 0.000
+    ("sky", "segment"),  # 0.000
 ]
 
 # (image, mood, assignment) whose palettes floating-point noise decides, so a
@@ -155,17 +162,21 @@ def test_palette_matches_snapshot(golden, image, method, mood, mode, assignment)
     )
 
 
-@pytest.mark.parametrize(("image", "method", "stable"), _EXTRACTION_CASES)
-def test_extraction_matches_snapshot(golden, image_paths, image, method, stable):
-    path = str(image_paths[image])
-    got = np.array(METHODS[method](path))
+@pytest.mark.parametrize(("image", "method"), _STABLE_EXTRACTIONS)
+def test_stable_extraction_matches_snapshot(golden, image_paths, image, method):
+    got = np.array(METHODS[method](str(image_paths[image])))
     stored = np.array(golden["extracted"][_key(image, method)])
     assert len(got) == len(stored)
-    if stable:
-        moved = max(_nearest(got, stored).max(), _nearest(stored, got).max())
-        assert moved <= STABLE_DISTANCE, f"{image} {method}: moved {moved:.3f}"
-    else:
-        # Every unstable image spreads over lightness, so that is the range checked.
-        pixels = srgb_to_oklab(load_and_resize(path))
-        assert _nearest(got, pixels).max() <= PIXEL_DISTANCE
-        assert np.ptp(got[:, 0]) >= SPAN_FRACTION * np.ptp(pixels[:, 0])
+    moved = max(_nearest(got, stored).max(), _nearest(stored, got).max())
+    assert moved <= STABLE_DISTANCE, f"{image} {method}: moved {moved:.3f}"
+
+
+@pytest.mark.parametrize(("image", "method"), _UNSTABLE_EXTRACTIONS)
+def test_unstable_extraction_stays_on_image(golden, image_paths, image, method):
+    path = str(image_paths[image])
+    got = np.array(METHODS[method](path))
+    assert len(got) == len(golden["extracted"][_key(image, method)])
+    # Every unstable image spreads over lightness, so that is the range checked.
+    pixels = srgb_to_oklab(load_and_resize(path))
+    assert _nearest(got, pixels).max() <= PIXEL_DISTANCE
+    assert np.ptp(got[:, 0]) >= SPAN_FRACTION * np.ptp(pixels[:, 0])

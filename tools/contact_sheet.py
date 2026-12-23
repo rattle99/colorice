@@ -26,12 +26,20 @@ from colorice.oklab import oklab_to_hex
 REPO = Path(__file__).resolve().parent.parent
 # The image generator and the pipeline live with the tests, shared rather than copied.
 sys.path.insert(0, str(REPO / "tests"))
-from golden_helpers import METHODS, MIN_CONTRAST, make_palette, write_images
+from golden_helpers import (
+    ASSIGNMENTS,
+    METHODS,
+    MIN_CONTRAST,
+    MODES,
+    make_palette,
+    write_images,
+)
 
 DEFAULT_OUTPUT = REPO / "ideas" / "review" / "contact-sheet.html"
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
 THUMBNAIL_SIZE = 320
-MODES = {"dark": False, "light": True}
+# The page names the slot assignment that the --semantic flag selects.
+ASSIGNMENT_NAMES = {semantic: name for name, semantic in ASSIGNMENTS.items()}
 # The foregrounds are held to the command-line minimum, every other slot to WCAG AA.
 FOREGROUND_SLOTS = {7, 15}
 SLOT_TARGET = 4.5
@@ -43,12 +51,11 @@ h1 { margin: 0 0 4px; }
 h2 { margin: 0 0 8px; }
 section { margin-top: 24px; padding-top: 12px; border-top: 1px solid #444; }
 .head { display: flex; gap: 16px; align-items: flex-start; }
-.strip { display: grid; grid-template-columns: repeat(8, 76px); gap: 4px; }
+.strip, .slots { display: grid; grid-template-columns: repeat(8, 76px); gap: 4px; }
 .palettes { display: grid; grid-template-columns: repeat(2, max-content); gap: 8px;
   margin-top: 12px; }
 .palette { margin: 0; padding: 8px; }
 .palette figcaption { margin-bottom: 6px; font-weight: bold; }
-.slots { display: grid; grid-template-columns: repeat(8, 76px); gap: 4px; }
 .swatch { box-sizing: border-box; height: 44px; padding: 3px; display: flex;
   flex-direction: column; justify-content: space-between; font: 11px/1.3 monospace;
   box-shadow: inset 0 0 0 1px rgba(128, 128, 128, 0.6); }
@@ -190,7 +197,7 @@ def _render_entry(entry: Entry) -> str:
 
 def render_page(entries: list[Entry], method: str, semantic: bool) -> str:
     """The whole sheet as one self-contained HTML document."""
-    assignment = "semantic" if semantic else "aesthetic"
+    assignment = ASSIGNMENT_NAMES[semantic]
     sections = "\n".join(_render_entry(e) for e in entries)
     return (
         '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'

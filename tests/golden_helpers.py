@@ -152,6 +152,9 @@ METHODS: dict[str, Callable[[str], list[np.ndarray]]] = {
     "cluster": _cluster,
     "segment": _segment,
 }
+# Modes and slot assignments by name, as make_palette's light and semantic flags.
+MODES: dict[str, bool] = {"dark": False, "light": True}
+ASSIGNMENTS: dict[str, bool] = {"aesthetic": False, "semantic": True}
 
 
 def make_palette(
