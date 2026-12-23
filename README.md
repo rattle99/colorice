@@ -6,11 +6,11 @@
 
 **A modern alternative to pywal — wallpaper-driven Linux desktop themes, perceptually accurate.**
 
-- Color extraction in **Oklab** (perceptually uniform), not RGB/HSL — equal numeric steps actually look equal, so palettes feel harmonious
-- **WCAG contrast enforcement** — foregrounds at 4.5:1 (AA) against bg, no washed-out palettes
-- **Pywal-compatible templates** — existing pywal templates work as-is
-- **Oklab manipulation filters** — derive shades inside templates: `{color4.lighten_20}`, `.darken_15`, `.saturate_10`
-- **23 bundled templates** with live-reload hooks (kitty, alacritty, hyprland, sway, i3, polybar, waybar, dunst, mako, rofi, swaylock, zellij, neovim, vim, cava, ...)
+- Color extraction in **Oklab** (perceptually uniform), not RGB/HSL: equal numeric steps actually look equal, so palettes feel harmonious
+- **WCAG contrast enforcement**: aims for 7:1 on text and 4.5:1 on colors against the background, adjustable with `--min-contrast`
+- **Pywal-style templates**: the same `{color0}` placeholders, with a few differences listed under [Template system](#template-system)
+- **Oklab manipulation filters**: derive shades inside templates with `{color4.lighten_20}`, `.darken_15`, `.saturate_10`
+- **23 bundled templates**, several with live-reload hooks (kitty, alacritty, hyprland, sway, i3, polybar, waybar, dunst, mako, rofi, swaylock, zellij, neovim, vim, cava, ...)
 
 ### 📸 In Action
 <p align="center">
@@ -50,17 +50,19 @@
 
 ## How it compares
 
-| Feature | colorice | pywal | wallust | matugen |
-|---|---|---|---|---|
-| Color space | **Oklab** | RGB/HSL | LCH | HCT |
-| Contrast enforcement | ✅ WCAG AA | ❌ | ✅ | ❌ |
-| Pywal-compatible templates | ✅ | ✅ | partial | ❌ |
-| Color manipulation in templates | ✅ Oklab filters | ❌ | ✅ | ❌ |
-| Mood variants | ✅ (4) | ❌ | ❌ | ❌ |
+| Feature | colorice | pywal16 | wallust | matugen | hellwal |
+|---|---|---|---|---|---|
+| Color space | Oklab | RGB / HSV, by backend | LCH (v3) | HCT (Material) | RGB median cut; optional OKLab mode |
+| Contrast | On by default: aims for 7:1 text and 4.5:1 colors, adjustable | Opt-in `--contrast` | Opt-in, fixed 4.5:1 | Built into Material roles, adjustable level | Opt-in |
+| Template style | pywal-style | pywal | Jinja2 or pywal | Own engine | Own syntax |
+| Color changes in templates | Oklab filters | RGB / HLS functions | sRGB / HSV filters | HSL and Material filters | HSL / RGB operations |
+| Variants | 4 moods, picked side by side | 16-color shading methods | Palette types | 9 scheme types | Mode flags |
+
+`pip install pywal` now installs pywal16; the original pywal is archived.
 
 ## Install
 
-Requires Python 3.11+. Works anywhere Python runs — the bundled templates target Linux WMs and editors, but the core engine (extract → template → write) is platform-agnostic. macOS/Windows users can use the terminal/editor templates as-is and write their own for anything else (CSS variables, theme files, design palettes — colorice doesn't care what's in the template).
+Requires Python 3.11+. Developed and tested on Linux. The core (extract, template, write) also runs on macOS; Windows is untested. The bundled templates target Linux window managers, terminals and editors; you can write your own templates for anything else.
 
 ```bash
 pipx install colorice
@@ -82,7 +84,7 @@ Run `colorice --help` for the full flag list.
 
 ## Quick start
 
-> **Coming from pywal?** Setup is the same — uncomment the templates you want, point your apps at the rendered files. Existing pywal templates work in colorice as-is.
+> **Coming from pywal?** Setup is similar: uncomment the templates you want and point your apps at the rendered files. Templates use the same `{color0}` placeholders; a few modifiers differ, see [Template system](#template-system).
 
 **1. Install bundled templates and starter config**
 
@@ -100,16 +102,16 @@ Open `~/.config/colorice/config.toml` — every entry ships **commented out** so
 
 Each template's header (e.g. `~/.config/colorice/templates/kitty.conf`) describes how to integrate that tool. The pattern depends on the app:
 
-- Most apps load colorice's output via an `include`, `source`, `import`, or `colorscheme`/`theme` directive in their own config (kitty, alacritty, hyprland, i3, sway, polybar, waybar, neovim, vim, zellij, …).
+- Most apps load colorice's output via an `include`, `source`, `import`, `require`, or `colorscheme`/`theme` directive in their own config (kitty, alacritty, hyprland, i3, sway, polybar, waybar, neovim, vim, zellij, ...).
 - A few apps without an include mechanism have their full config rewritten by colorice directly (dunst, cava). Nothing to wire — just enable the template.
 
 **4. Generate and apply**
 
 ```bash
-colorice ~/wallpapers/sunset.jpg --segment --apply
+colorice ~/wallpapers/sunset.jpg --apply
 ```
 
-`--segment` enables region-aware extraction (richer palettes on complex images). Colorice extracts colors, shows 4 palette variants to pick from, then renders every configured template and reloads your apps.
+Colorice extracts colors, shows 4 palette variants to pick from, then renders every configured template and reloads your apps.
 
 Re-apply later without re-extracting:
 
@@ -148,7 +150,7 @@ colorice ~/wallpapers/ocean.png -q -o -
 # Light theme with specific moods
 colorice wallpaper.jpg --light -m vibrant,cool
 
-# Region-aware extraction (better for complex images)
+# Region-aware extraction (can help on busy images; returns too few colors on smooth gradients)
 colorice wallpaper.jpg --segment --apply
 
 # Re-apply existing scheme to templates (no image needed)
@@ -160,7 +162,7 @@ colorice wallpaper.jpg --dry-run --apply
 
 ## Template system
 
-Colorice includes a pywal-compatible template engine. Templates use `{color0}` through `{color15}`, `{background}`, `{foreground}`, `{cursor}`, and `{wallpaper}` placeholders.
+Colorice includes a pywal-style template engine. Templates use `{color0}` through `{color15}`, `{background}`, `{foreground}`, `{cursor}`, and `{wallpaper}` placeholders.
 
 Edit `~/.config/colorice/config.toml` to map templates to output paths:
 
@@ -198,6 +200,13 @@ Format modifiers (always last in the chain):
 - `.red`, `.green`, `.blue` — integer channel value (0-255)
 - `.rgb` — `rgb(26,43,60)`
 - `.rgba` — `rgba(26,43,60,1.0)`
+
+### Differences from pywal
+
+- `.rgb` gives `rgb(26,43,60)` here and `26,43,60` in pywal.
+- `.red`, `.green` and `.blue` give 0-255 integers here and 0-1 decimals in pywal.
+- `{alpha}` is always `100` and `.rgba` always ends in `1.0`, because colorice has no alpha setting.
+- `.xrgba`, `.alpha`, `.alpha_dec`, `.decimal`, `.octal` and the call form `.lighten(20)` are not supported; use `.lighten_20`, `.darken_20`, `.saturate_20` or `.desaturate_20`.
 
 ## How it works
 
