@@ -4,12 +4,14 @@ import os
 import tempfile
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from colorice.extraction import (
     extract_dominant_colors,
     extract_dominant_colors_segmented,
     fill_color_gaps,
+    load_and_resize,
 )
 from colorice.oklab import srgb_to_oklab
 
@@ -66,6 +68,21 @@ def test_fill_color_gaps_preserves_existing():
     # Original colors should still be present
     for orig in colors:
         assert any(np.allclose(orig, f, atol=0.001) for f in filled)
+
+
+@pytest.mark.parametrize(
+    ("write", "message"),
+    [
+        (lambda path: path.write_text("not an image"), "Cannot open image"),
+        (lambda path: Image.new("RGB", (300, 100)).save(path), "too small"),
+    ],
+    ids=["unreadable", "too-small"],
+)
+def test_load_rejects_unusable_image(tmp_path, write, message):
+    path = tmp_path / "image.png"
+    write(path)
+    with pytest.raises(ValueError, match=message):
+        load_and_resize(str(path))
 
 
 def _make_test_image(

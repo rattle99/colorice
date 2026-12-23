@@ -5,6 +5,7 @@ Without these, a mood could silently do nothing or shift the wrong way.
 """
 
 import numpy as np
+import pytest
 
 from colorice.moods import MoodRegistry
 from colorice.oklab import oklab_chroma, srgb_to_oklab
@@ -100,3 +101,8 @@ def test_registry_lists_all_moods():
     assert "muted" in names
     assert "warm" in names
     assert "cool" in names
+
+
+def test_registry_rejects_unknown_mood():
+    with pytest.raises(ValueError, match="Unknown mood"):
+        MoodRegistry.get("nope")

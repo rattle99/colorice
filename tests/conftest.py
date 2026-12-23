@@ -1,8 +1,16 @@
-"""Shared test fixtures."""
+"""Shared test fixtures and options."""
 
 import pytest
 
 from colorice.scheme import ColorScheme
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--update-golden",
+        action="store_true",
+        help="rewrite tests/golden/palettes.json from the current code before comparing",
+    )
 
 
 @pytest.fixture
