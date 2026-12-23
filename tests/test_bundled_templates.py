@@ -5,10 +5,13 @@ import re
 
 import pytest
 
+from colorice.scheme import ColorScheme
 from colorice.templates.pywal_compat import render
 
 _TEMPLATES = importlib.resources.files("colorice.data.templates")
-_TEMPLATE_NAMES = sorted(entry.name for entry in _TEMPLATES.iterdir() if entry.is_file())
+_TEMPLATE_NAMES = sorted(
+    entry.name for entry in _TEMPLATES.iterdir() if entry.is_file()
+)
 
 # Only names the engine knows count: rendered Lua, CSS and KDL keep plain braces.
 # Anything may follow the name, so a mistyped modifier is caught as well.
@@ -17,7 +20,19 @@ _KNOWN_PLACEHOLDER_RE = re.compile(
 )
 
 # Matches commented entries too, since every bundled [[templates]] block is commented out.
-_CONFIG_INPUT_RE = re.compile(r'^[ \t]*#?[ \t]*input[ \t]*=[ \t]*"([^"]+)"', re.MULTILINE)
+_CONFIG_INPUT_RE = re.compile(
+    r'^[ \t]*#?[ \t]*input[ \t]*=[ \t]*"([^"]+)"', re.MULTILINE
+)
+
+_HYPRLAND_KEYS = {"background", "foreground", "cursor"} | {
+    f"color{i}" for i in range(16)
+}
+_HYPRLAND_RGBA = r"rgba\([0-9a-fA-F]{8}\)"
+
+
+def _render_bundled(scheme: ColorScheme, name: str) -> str:
+    """Render the bundled template called name with scheme."""
+    return render(scheme, _TEMPLATES.joinpath(name).read_text(encoding="utf-8"))
 
 
 def _leftover_placeholders(text: str) -> list[str]:
@@ -27,9 +42,33 @@ def _leftover_placeholders(text: str) -> list[str]:
 
 @pytest.mark.parametrize("name", _TEMPLATE_NAMES)
 def test_bundled_template_renders_every_placeholder(sample_scheme, name):
-    text = _TEMPLATES.joinpath(name).read_text(encoding="utf-8")
-    leftovers = _leftover_placeholders(render(sample_scheme, text))
+    leftovers = _leftover_placeholders(_render_bundled(sample_scheme, name))
     assert not leftovers, f"{name} leaves placeholders unrendered: {leftovers}"
+
+
+# hyprlang starts a comment at any #, so a #rrggbb value reads as empty; a full
+# match on rgba(...) also rules out a # anywhere in the value.
+@pytest.mark.parametrize(
+    ("name", "entry_re", "value_re", "table_returns"),
+    [
+        ("hyprland-colors.conf", r"^\$(\w+) *= *(.*)$", _HYPRLAND_RGBA, 0),
+        ("hyprland-colors.lua", r"^ *(\w+) *= *(.*?),?$", f'"{_HYPRLAND_RGBA}"', 1),
+    ],
+)
+def test_hyprland_templates_write_rgba_colors(
+    sample_scheme, name, entry_re, value_re, table_returns
+):
+    text = _render_bundled(sample_scheme, name)
+    entries = dict(re.findall(entry_re, text, re.MULTILINE))
+    assert set(entries) == _HYPRLAND_KEYS
+    bad = {
+        key: value
+        for key, value in entries.items()
+        if not re.fullmatch(value_re, value)
+    }
+    assert not bad, f"{name} has colors Hyprland cannot read: {bad}"
+    assert len(re.findall(r"^return \{", text, re.MULTILINE)) == table_returns
+    assert text.count("{") == text.count("}")
 
 
 def test_config_inputs_exist_in_templates():

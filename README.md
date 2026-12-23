@@ -10,7 +10,7 @@
 - **WCAG contrast enforcement** — foregrounds at 4.5:1 (AA) against bg, no washed-out palettes
 - **Pywal-compatible templates** — existing pywal templates work as-is
 - **Oklab manipulation filters** — derive shades inside templates: `{color4.lighten_20}`, `.darken_15`, `.saturate_10`
-- **22 bundled templates** with live-reload hooks (kitty, alacritty, hyprland, sway, i3, polybar, waybar, dunst, mako, rofi, swaylock, zellij, neovim, vim, cava, …)
+- **23 bundled templates** with live-reload hooks (kitty, alacritty, hyprland, sway, i3, polybar, waybar, dunst, mako, rofi, swaylock, zellij, neovim, vim, cava, ...)
 
 ### 📸 In Action
 <p align="center">
@@ -90,7 +90,7 @@ Run `colorice --help` for the full flag list.
 colorice --init
 ```
 
-Drops 22 templates into `~/.config/colorice/templates/` and a starter `config.toml` into `~/.config/colorice/`.
+Drops 23 templates into `~/.config/colorice/templates/` and a starter `config.toml` into `~/.config/colorice/`.
 
 **2. Pick which tools to theme**
 

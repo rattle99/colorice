@@ -35,6 +35,12 @@
 
 # [[templates]]
 # name = "hyprland"
+# input = "hyprland-colors.lua"
+# output = "~/.config/hypr/colorice-colors.lua"
+
+# For Hyprland 0.56 and older.
+# [[templates]]
+# name = "hyprland-legacy"
 # input = "hyprland-colors.conf"
 # output = "~/.config/hypr/colorice-colors.conf"
 
