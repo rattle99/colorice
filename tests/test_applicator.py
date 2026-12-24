@@ -1,108 +1,50 @@
-"""Tests for template application orchestrator."""
+"""A bad template or a failing hook never stops the run."""
 
-import os
-import tempfile
+import pytest
 
 from colorice.config import ColoriceConfig, TemplateMapping
 from colorice.templates.applicator import apply_all_templates
+from colorice.templates.manifest import BUNDLED_TEMPLATES
 
 
-def test_apply_single_template(sample_scheme):
-    """Should render template and write output file."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        # Create template
-        template_dir = os.path.join(tmpdir, "templates")
-        os.makedirs(template_dir)
-        template_path = os.path.join(template_dir, "test.conf")
-        with open(template_path, "w") as f:
-            f.write("bg={color0}\nfg={foreground}\n")
-
-        output_path = os.path.join(tmpdir, "output.conf")
-        config = ColoriceConfig(
-            template_dir=template_dir,
-            templates=[
-                TemplateMapping(
-                    name="test",
-                    input="test.conf",
-                    output=output_path,
-                ),
-            ],
-        )
-
-        written = apply_all_templates(sample_scheme, config, quiet=True)
-        assert output_path in written
-        assert os.path.isfile(output_path)
-
-        with open(output_path) as f:
-            content = f.read()
-        assert "bg=#191724" in content
-        assert "fg=#ecf0f1" in content
-
-
-def test_missing_template_warns_no_crash(sample_scheme):
-    """Missing template file should warn but not crash."""
+@pytest.mark.parametrize(
+    ("template", "output"),
+    [
+        ("missing.conf", "out.conf"),
+        ("undecodable.conf", "out.conf"),
+        ("colors.sh", "blocker/out.conf"),
+    ],
+    ids=["missing", "not utf-8", "unwritable output"],
+)
+def test_bad_entry_warns_and_run_continues(
+    sample_scheme, tmp_path, capsys, template, output
+):
+    (tmp_path / "undecodable.conf").write_bytes(b"\xff\n")
+    (tmp_path / "blocker").write_text("")
+    good = str(tmp_path / "good.sh")
     config = ColoriceConfig(
-        template_dir="/tmp/nonexistent_dir",
+        template_dir=str(tmp_path),
+        templates=[
+            TemplateMapping(name="bad", input=template, output=str(tmp_path / output)),
+            TemplateMapping(name="good", input="colors.sh", output=good),
+        ],
+    )
+    written = apply_all_templates(sample_scheme, config, quiet=True)
+    assert len(written) == len(BUNDLED_TEMPLATES) + 1
+    assert written[-1] == good
+    assert len(capsys.readouterr().err.splitlines()) == 1
+
+
+def test_hook_failure_no_crash(sample_scheme, tmp_path):
+    """Hook that fails should warn but not abort."""
+    output = str(tmp_path / "out.sh")
+    config = ColoriceConfig(
+        template_dir=str(tmp_path),
         templates=[
             TemplateMapping(
-                name="missing",
-                input="nonexistent.conf",
-                output="/tmp/out.conf",
+                name="test", input="colors.sh", output=output, hook="false"
             ),
         ],
     )
-
     written = apply_all_templates(sample_scheme, config, quiet=True)
-    assert written == []
-
-
-def test_dry_run_no_write(sample_scheme):
-    """dry_run should not create the output file."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        template_dir = os.path.join(tmpdir, "templates")
-        os.makedirs(template_dir)
-        template_path = os.path.join(template_dir, "test.conf")
-        with open(template_path, "w") as f:
-            f.write("bg={color0}\n")
-
-        output_path = os.path.join(tmpdir, "output.conf")
-        config = ColoriceConfig(
-            template_dir=template_dir,
-            templates=[
-                TemplateMapping(
-                    name="test",
-                    input="test.conf",
-                    output=output_path,
-                ),
-            ],
-        )
-
-        written = apply_all_templates(sample_scheme, config, dry_run=True, quiet=True)
-        assert written == []
-        assert not os.path.isfile(output_path)
-
-
-def test_hook_failure_no_crash(sample_scheme):
-    """Hook that fails should warn but not abort."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        template_dir = os.path.join(tmpdir, "templates")
-        os.makedirs(template_dir)
-        template_path = os.path.join(template_dir, "test.conf")
-        with open(template_path, "w") as f:
-            f.write("{color0}")
-
-        output_path = os.path.join(tmpdir, "output.conf")
-        config = ColoriceConfig(
-            template_dir=template_dir,
-            templates=[
-                TemplateMapping(
-                    name="test",
-                    input="test.conf",
-                    output=output_path,
-                    hook="false",  # always fails
-                ),
-            ],
-        )
-
-        written = apply_all_templates(sample_scheme, config, quiet=True)
-        assert output_path in written  # template still applied despite hook failure
+    assert output in written  # template still applied despite hook failure

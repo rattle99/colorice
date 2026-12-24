@@ -86,6 +86,8 @@ Run `colorice --help` for the full flag list.
 
 > **Coming from pywal?** Setup is similar: uncomment the templates you want and point your apps at the rendered files. Templates use the same `{color0}` placeholders; a few modifiers differ, see [Template system](#template-system).
 
+`colorice <image> --apply` renders every bundled template into `~/.local/share/colorice/rendered/` with no setup. Steps 1 and 2 are only needed to render a template to a different path or to edit one.
+
 **1. Install bundled templates and starter config**
 
 ```bash
@@ -169,7 +171,7 @@ Edit `~/.config/colorice/config.toml` to map templates to output paths:
 ```toml
 [[templates]]
 name = "kitty"
-input = "kitty.conf"                              # filename in ~/.config/colorice/templates/
+input = "kitty.conf"                              # file in ~/.config/colorice/templates/ or a bundled template name
 output = "~/.config/kitty/current-theme.conf"     # absolute path where the rendered file goes
 hook = "killall -USR1 kitty"                      # optional shell command after render
 ```
@@ -219,7 +221,6 @@ Format modifiers (always last in the chain):
 
 ## Troubleshooting
 
-- **"No templates configured"** — open `~/.config/colorice/config.toml` and uncomment the tools you want.
 - **Apply runs but apps don't change** — make sure each app's own config has the `include` / `source` / `colorscheme` directive (see step 3 of Quick start, and each template file's header).
 - **Hook fails for systemd-managed apps** — use `systemctl --user restart <app>` instead of `pkill <app>` (systemd will respawn it without your custom flags otherwise).
 - **Picom hook fails on slower machines** — increase the `sleep` value in the picom hook (default `0.5`).
@@ -234,6 +235,8 @@ Format modifiers (always last in the chain):
 
 ~/.local/share/colorice/
   colors.json            Generated scheme
+  rendered/              Rendered templates
+  backups/               Previous versions of files colorice replaced
 
 ~/.cache/colorice/
   <hash>.json            Extraction cache

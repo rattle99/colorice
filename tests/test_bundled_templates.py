@@ -133,7 +133,7 @@ def test_config_inputs_exist_in_templates():
     assert inputs
     missing = sorted(set(inputs) - set(_TEMPLATE_NAMES))
     assert not missing, f"config.toml names missing templates: {missing}"
-    # Users opt in to each template, so the starter config renders none.
+    # --apply needs no entry, so the starter config only shows commented examples.
     assert "templates" not in tomllib.loads(text), "config.toml has an active entry"
 
 

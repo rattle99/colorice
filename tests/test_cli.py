@@ -2,6 +2,7 @@
 
 import json
 import os
+import shlex
 from pathlib import Path
 
 import numpy as np
@@ -9,13 +10,39 @@ import pytest
 from golden_helpers import write_images
 
 from colorice.cli import main
-from colorice.paths import cache_dir
+from colorice.paths import (
+    cache_dir,
+    config_dir,
+    data_dir,
+    default_config_path,
+    default_output_path,
+    default_template_dir,
+    rendered_dir,
+)
 from colorice.pipeline import extract_colors
+from colorice.templates.manifest import BUNDLED_TEMPLATES
 
 
 @pytest.fixture(scope="module")
 def image(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return write_images(tmp_path_factory.mktemp("images"))["gradient"]
+
+
+@pytest.fixture
+def saved_scheme(sample_scheme):
+    """The sample scheme, saved where --apply without an image reads it."""
+    sample_scheme.write(default_output_path())
+    return sample_scheme
+
+
+def _contents(folder: str) -> list[str]:
+    return sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+
+
+def _write_user_template(name: str, text: str) -> None:
+    path = Path(default_template_dir(), name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
 
 
 def test_image_run_writes_scheme(image, tmp_path):
@@ -24,6 +51,7 @@ def test_image_run_writes_scheme(image, tmp_path):
     scheme = json.loads(output.read_text(encoding="utf-8"))
     assert scheme["wallpaper"] == os.path.abspath(image)
     assert list(scheme["colors"]) == [f"color{i}" for i in range(16)]
+    assert not os.path.exists(rendered_dir())
 
 
 @pytest.mark.parametrize(
@@ -48,3 +76,79 @@ def test_second_extraction_uses_cache(image):
     second, second_cached = extract_colors(str(image), n_colors=8, segment=False)
     assert (first_cached, second_cached) == (False, True)
     np.testing.assert_array_equal(first, second)
+
+
+@pytest.mark.parametrize(
+    ("flags", "data_contents"),
+    [(["-q"], []), (["--no-preview", "--apply", "--no-hooks"], ["rendered"])],
+    ids=["quiet", "apply"],
+)
+def test_json_is_all_of_stdout(image, capsys, flags, data_contents):
+    main([str(image), "-o", "-", *flags])
+    json.loads(capsys.readouterr().out)
+    assert _contents(config_dir()) == []
+    assert _contents(data_dir()) == data_contents
+
+
+def test_apply_renders_saved_scheme_and_user_copy(saved_scheme, capsys):
+    _write_user_template("kitty.conf", "mine {background}\n")
+    main(["--apply", "--no-hooks"])
+    out, err = capsys.readouterr()
+    root = Path(rendered_dir())
+    assert out == ""
+    assert f"  Rendered {len(BUNDLED_TEMPLATES)} templates to {root}" in err
+    files = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
+    assert files == {row.rendered for row in BUNDLED_TEMPLATES}
+    kitty = (root / "kitty.conf").read_text(encoding="utf-8")
+    assert kitty == f"mine {saved_scheme.background}\n"
+    assert saved_scheme.background in (root / "colors.sh").read_text(encoding="utf-8")
+
+
+def test_dry_run_writes_nothing_and_marks_user_copy(image, capsys):
+    _write_user_template("kitty.conf", "mine\n")
+    main([str(image), "--no-preview", "--dry-run"])
+    folder = rendered_dir()
+    assert capsys.readouterr().out.splitlines() == [
+        f"  [dry-run] {row.template} -> {os.path.join(folder, row.rendered)}"
+        + (" (your copy)" if row.template == "kitty.conf" else "")
+        for row in BUNDLED_TEMPLATES
+    ]
+    assert _contents(data_dir()) == []
+
+
+@pytest.mark.parametrize(
+    ("flags", "applied", "hook_ran"),
+    [
+        (["--apply"], True, True),
+        (["--apply", "--no-hooks"], True, False),
+        (["--dry-run"], False, False),
+    ],
+    ids=["apply", "no hooks", "dry run"],
+)
+def test_entry_with_bundled_input(
+    saved_scheme, tmp_path, capsys, flags, applied, hook_ran
+):
+    output = tmp_path / "dunstrc"
+    output.write_text("old\n", encoding="utf-8")
+    marker = tmp_path / "hook-ran"
+    hook = f"touch {shlex.quote(str(marker))}"
+    config = Path(default_config_path())
+    config.parent.mkdir(parents=True)
+    # json.dumps writes a valid TOML basic string.
+    config.write_text(
+        "[[templates]]\n"
+        'name = "dunst"\n'
+        'input = "dunst.conf"\n'
+        f"output = {json.dumps(str(output))}\n"
+        f"hook = {json.dumps(hook)}\n",
+        encoding="utf-8",
+    )
+    main(flags)
+    out, err = capsys.readouterr()
+    rendered = output.read_text(encoding="utf-8")
+    assert (saved_scheme.background in rendered) is applied
+    assert (f"  Applied dunst -> {output}" in err) is applied
+    assert (out == "") is applied
+    assert (f"  [dry-run] dunst -> {output}" in out) is not applied
+    assert (f"  Kept the previous {output} as " in err) is applied
+    assert marker.exists() is hook_ran

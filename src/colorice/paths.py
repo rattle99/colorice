@@ -36,6 +36,11 @@ def default_template_dir() -> str:
     return os.path.join(config_dir(), "templates")
 
 
+def rendered_dir() -> str:
+    """$XDG_DATA_HOME/colorice/rendered: the bundled templates rendered by --apply."""
+    return os.path.join(data_dir(), "rendered")
+
+
 def default_output_path() -> str:
     """Default colors.json output location."""
     return os.path.join(data_dir(), "colors.json")

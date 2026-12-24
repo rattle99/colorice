@@ -93,7 +93,7 @@ def build_parser() -> argparse.ArgumentParser:
         "-a",
         "--apply",
         action="store_true",
-        help="Apply color scheme to configured templates",
+        help="Render the bundled templates and any [[templates]] entries, then run hooks",
     )
     parser.add_argument(
         "--config",
@@ -165,21 +165,11 @@ def _load_scheme_from_file(path: str) -> ColorScheme:
 
 
 def _apply_templates(scheme: ColorScheme, args: argparse.Namespace) -> None:
-    """Apply scheme to configured templates."""
+    """Render the bundled templates and the configured entries with scheme."""
     from colorice.config import load_config
     from colorice.templates.applicator import apply_all_templates
 
     config = load_config(args.config)
-    if not config.templates:
-        if not args.quiet:
-            print(
-                f"  No templates configured. See {default_config_path()}",
-                file=sys.stderr,
-            )
-        return
-
-    if not args.quiet:
-        print("  Applying templates...", file=sys.stderr)
     apply_all_templates(
         scheme,
         config,
