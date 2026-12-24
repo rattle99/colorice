@@ -11,6 +11,10 @@
 # moods = ["vibrant", "muted"]   # the palettes offered, in order (-m)
 # min_contrast = 4.5             # the contrast target (--min-contrast)
 
+# [variables] holds your own text, written {name} in any template or hook.
+# [variables]
+# font = "Monospace 10"
+
 # [general]
 # template_dir = "~/.config/colorice/templates"
 

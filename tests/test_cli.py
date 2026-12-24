@@ -182,6 +182,20 @@ def test_apply_renders_saved_scheme_and_user_copy(saved_scheme, capsys):
     assert saved_scheme.background in (root / "colors.sh").read_text(encoding="utf-8")
 
 
+def test_apply_fills_variables(saved_scheme, tmp_path):
+    """A [variables] value reaches the bundled row and the entry that use it."""
+    _write_user_template("kitty.conf", "font {font}\n")
+    output = tmp_path / "kitty.conf"
+    _write_config(
+        '[variables]\nfont = "Monospace 10"\n'
+        '[[templates]]\nname = "kitty"\ninput = "kitty.conf"\n'
+        f"output = {json.dumps(str(output))}\n"
+    )
+    main(["--apply", "--no-hooks"])
+    for path in (output, Path(rendered_dir(), "kitty.conf")):
+        assert path.read_text(encoding="utf-8") == "font Monospace 10\n"
+
+
 def test_dry_run_writes_nothing_and_marks_user_copy(image, capsys):
     _write_user_template("kitty.conf", "mine\n")
     main([str(image), "--no-preview", "--dry-run", "--no-hooks"])

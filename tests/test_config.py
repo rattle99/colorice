@@ -68,6 +68,9 @@ mid = "swww img {wallpaper}"
 [defaults]
 moods = ["warm", "cool"]
 min_contrast = 4.5
+
+[variables]
+font = "Monospace 10"
 """)
         f.flush()
         config = load_config(f.name)
@@ -83,6 +86,7 @@ min_contrast = 4.5
         ("mid", "swww img {wallpaper}"),
     ]
     assert config.defaults == Defaults(moods=("warm", "cool"), min_contrast=4.5)
+    assert config.variables == {"font": "Monospace 10"}
 
 
 @pytest.mark.parametrize(
@@ -123,6 +127,25 @@ def test_non_string_hook_raises(tmp_path, text):
     path = tmp_path / "config.toml"
     path.write_text(text, encoding="utf-8")
     with pytest.raises(ValueError, match="kitty"):
+        load_config(str(path))
+
+
+@pytest.mark.parametrize(
+    ("line", "name"),
+    [
+        ('color12 = "x"', "color12"),
+        ('wallpaper = "x"', "wallpaper"),
+        ('accent = "x"', "accent"),
+        ('"font.size" = "x"', "font.size"),
+        ('2x = "x"', "2x"),
+        ("font = 10", "font"),
+    ],
+    ids=["colour name", "wallpaper", "reserved role", "dot", "leading digit", "number"],
+)
+def test_bad_variables_raise(tmp_path, line, name):
+    path = tmp_path / "config.toml"
+    path.write_text(f"[variables]\n{line}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=re.escape(f"'{name}'")):
         load_config(str(path))
 
 

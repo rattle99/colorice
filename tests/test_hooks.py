@@ -40,14 +40,16 @@ def test_written_entries_then_table_in_order(sample_scheme, tmp_path, hook_recor
             entry("silent", "silent.sh", ""),
             entry("two", "two.sh", "second"),
         ],
-        hooks={"zeta": "third", "off": "", "alpha": "fourth"},
+        hooks={"zeta": "third", "off": "", "alpha": "fourth {font}"},
+        variables={"font": "Monospace 10"},
     )
     apply_all_templates(sample_scheme, config, quiet=True)
+    # The [variables] value with a space arrives as one shell word.
     assert hook_recorder == [
         ("one", "first"),
         ("two", "second"),
         ("zeta", "third"),
-        ("alpha", "fourth"),
+        ("alpha", "fourth 'Monospace 10'"),
     ]
 
 

@@ -2,9 +2,9 @@
 
 The hooks of the [[templates]] entries that were written run first, in entry
 order, then the [hooks] table in file order. A hook's {name} placeholders get
-the values templates get, each quoted for the shell. ${name}, doubled braces
-and names colorice does not know are left as written, so hooks written before
-placeholders existed run unchanged.
+the values templates get, [variables] included, each quoted for the shell.
+${name}, doubled braces and names colorice does not know are left as written,
+so hooks written before placeholders existed run unchanged.
 """
 
 import re
@@ -40,9 +40,11 @@ def collect(entries: Iterable[TemplateMapping], table: Mapping[str, str]) -> lis
     return hooks
 
 
-def substitute(command: str, scheme: ColorScheme) -> str:
+def substitute(
+    command: str, scheme: ColorScheme, user_variables: Mapping[str, str] | None = None
+) -> str:
     """The command with each known {name} replaced by its value, quoted for the shell."""
-    variables = build_variables(scheme, command)
+    variables = build_variables(scheme, command, user_variables)
 
     def _replace(match: re.Match[str]) -> str:
         name = match.group(1)
@@ -87,6 +89,7 @@ def run(
     *,
     dry_run: bool,
     quiet: bool,
+    user_variables: Mapping[str, str] | None = None,
 ) -> None:
     """Run each hook in order, or in a dry run list it on stdout instead.
 
@@ -95,7 +98,7 @@ def run(
     """
     for hook in collect(entries, table):
         try:
-            command = substitute(hook.command, scheme)
+            command = substitute(hook.command, scheme, user_variables)
         except ValueError as e:
             _warn(f"hook {hook.name} skipped: {e}")
             continue

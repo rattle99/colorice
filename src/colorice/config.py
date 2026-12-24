@@ -1,4 +1,4 @@
-"""TOML configuration: run defaults, template mappings and hooks."""
+"""TOML configuration: run defaults, template mappings, hooks and variables."""
 
 import importlib.resources
 import os
@@ -9,9 +9,13 @@ from dataclasses import dataclass, field
 from importlib.resources.abc import Traversable
 
 from colorice.paths import default_config_path, default_template_dir
+from colorice.templates.names import RESERVED_NAMES
 
 # $NAME or ${NAME}; a $ before anything else is not a variable.
 _VARIABLE_RE = re.compile(r"\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})", re.ASCII)
+
+# A [variables] name: no dot, so it never reads as a name with modifiers.
+_USER_VARIABLE_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 @dataclass(frozen=True)
@@ -67,13 +71,15 @@ class ColoriceConfig:
     """Top-level configuration.
 
     hooks maps each [hooks] name to its command, in file order; an empty
-    command is a hook that is switched off.
+    command is a hook that is switched off. variables maps each [variables]
+    name to its text.
     """
 
     template_dir: str = ""
     templates: list[TemplateMapping] = field(default_factory=list)
     hooks: dict[str, str] = field(default_factory=dict)
     defaults: Defaults = field(default_factory=Defaults)
+    variables: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.template_dir:
@@ -96,8 +102,9 @@ def load_config(path: str | None = None) -> ColoriceConfig:
 
     Returns default config (empty template list) if no path is given and the
     default file doesn't exist. Raises ValueError when a given path is not a
-    file, and on malformed TOML, a bad [defaults] table, a hook that is not a
-    string, or a path that uses an environment variable that is not set.
+    file, and on malformed TOML, a bad [defaults] or [variables] table, a hook
+    that is not a string, or a path that uses an environment variable that is
+    not set.
     """
     config_path = os.path.expanduser(path or default_config_path())
 
@@ -150,6 +157,7 @@ def load_config(path: str | None = None) -> ColoriceConfig:
         templates=templates,
         hooks=_hooks(data.get("hooks", {}), config_path),
         defaults=_defaults(data.get("defaults", {}), config_path),
+        variables=_variables(data.get("variables", {}), config_path),
     )
 
 
@@ -206,6 +214,28 @@ def _hooks(table: object, config_path: str) -> dict[str, str]:
             for name, command in table.items()
         }
     raise ValueError(f"[hooks] in {config_path} must be a table.")
+
+
+def _variables(table: object, config_path: str) -> dict[str, str]:
+    """The [variables] table."""
+    if isinstance(table, dict):
+        return {
+            name: _variable(name, value, config_path) for name, value in table.items()
+        }
+    raise ValueError(f"[variables] in {config_path} must be a table.")
+
+
+def _variable(name: str, value: object, config_path: str) -> str:
+    """One [variables] value; a bad or reserved name, or a non-string, is a ValueError."""
+    what = f"Variable '{name}' in {config_path}"
+    if not _USER_VARIABLE_NAME_RE.fullmatch(name):
+        raise ValueError(
+            f"{what} must be named with letters, digits and underscores,"
+            " not starting with a digit."
+        )
+    if name in RESERVED_NAMES:
+        raise ValueError(f"{what} uses a name colorice keeps for its own values.")
+    return _string(value, what)
 
 
 def _string(value: object, what: str) -> str:

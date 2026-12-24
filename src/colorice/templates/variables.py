@@ -1,11 +1,12 @@
 """Template variable resolver.
 
 Builds a flat dict[str, str] from a ColorScheme for template substitution.
-Supports pywal-style base variables, format modifiers, and Oklab
-color manipulation filters.
+Supports pywal-style base variables, format modifiers, Oklab color
+manipulation filters, the alpha_N modifier, and the user's own [variables].
 """
 
 import re
+from collections.abc import Mapping
 
 from colorice.oklab import (
     gamut_clamp,
@@ -18,18 +19,19 @@ from colorice.oklab import (
     oklab_to_hex,
 )
 from colorice.scheme import ColorScheme
+from colorice.templates.names import COLOR_NAMES
 
-# Color names that support modifiers/manipulations
-_COLOR_NAMES = [f"color{i}" for i in range(16)] + ["background", "foreground", "cursor"]
+_STEP = r"\.(?:lighten|darken|saturate|desaturate)_\d+"
 
-# Regex to find manipulation requests, supporting chains:
-# {color0.lighten_20}, {color0.lighten_20.saturate_10}, {color0.lighten_20.strip}
-# {color0.lighten_20.saturate_10.darken_5.strip}
+# Regex to find manipulation requests: a chain of steps, then alpha_N with an
+# optional .strip, or one format modifier; alpha_N may also follow the name.
+# {color0.lighten_20}, {color0.lighten_20.saturate_10.strip}, {color0.alpha_80}
+# {color4.lighten_10.alpha_50.strip}
 _MANIPULATION_RE = re.compile(
     r"\{("
     r"(?:color\d+|background|foreground|cursor)"
-    r"(?:\.(?:lighten|darken|saturate|desaturate)_\d+)+"
-    r"(?:\.(?:strip|rgb|rgba|red|green|blue))?"
+    rf"(?:(?:{_STEP})*\.alpha_\d+(?:\.strip)?"
+    rf"|(?:{_STEP})+(?:\.(?:strip|rgb|rgba|red|green|blue))?)"
     r")\}"
 )
 
@@ -49,6 +51,13 @@ def _format_modifiers(name: str, hex_color: str) -> dict[str, str]:
         f"{name}.rgb": f"rgb({r},{g},{b})",
         f"{name}.rgba": f"rgba({r},{g},{b},1.0)",
     }
+
+
+def _alpha_modifiers(name: str, hex_color: str, percent: int) -> dict[str, str]:
+    """hex_color at percent opacity, as name ('#rrggbbaa') and name.strip."""
+    # Integer rounding, half up, so 50 gives 80 whatever the platform.
+    value = f"{hex_color}{(percent * 255 + 50) // 100:02x}"
+    return {name: value, f"{name}.strip": value.lstrip("#")}
 
 
 def _compute_manipulation(hex_color: str, op: str, amount: int) -> str:
@@ -96,21 +105,30 @@ def _base_variables(scheme: ColorScheme) -> dict[str, str]:
     return variables
 
 
-def build_variables(scheme: ColorScheme, template_content: str) -> dict[str, str]:
+def build_variables(
+    scheme: ColorScheme,
+    template_content: str,
+    user_variables: Mapping[str, str] | None = None,
+) -> dict[str, str]:
     """Build the complete variable dictionary for template substitution.
 
     Args:
         scheme: The color scheme to resolve variables from.
         template_content: Raw template text, scanned for manipulation
             requests so only needed derivations are computed.
+        user_variables: The [variables] values, which take no modifiers.
 
     Returns:
         Flat dict mapping variable names to string values.
+
+    Raises:
+        ValueError: A colour is not '#rrggbb', or an alpha_N asks for more
+            than 100 percent.
     """
     variables = _base_variables(scheme)
 
     # Add format modifiers for all color names
-    for name in _COLOR_NAMES:
+    for name in COLOR_NAMES:
         if name in variables:
             variables.update(_format_modifiers(name, variables[name]))
 
@@ -120,23 +138,14 @@ def build_variables(scheme: ColorScheme, template_content: str) -> dict[str, str
         if full_key in variables:
             continue  # already computed
 
-        parts = full_key.split(".")
-        base_name = parts[0]
-
+        base_name, *parts = full_key.split(".")
         base_hex = variables.get(base_name)
         if base_hex is None or not base_hex.startswith("#"):
             continue
 
-        # Separate manipulation ops from trailing format modifier
-        manip_parts = []
-        format_modifier = None
-        for part in parts[1:]:
-            op_name, _, _ = part.partition("_")
-            if op_name in _MANIPULATIONS:
-                manip_parts.append(part)
-            else:
-                format_modifier = part
-                break
+        # The regex puts the manipulations first, then the modifiers.
+        manip_parts = [p for p in parts if p.partition("_")[0] in _MANIPULATIONS]
+        modifiers = parts[len(manip_parts) :]
 
         # Apply manipulations left to right
         current_hex = base_hex
@@ -145,13 +154,21 @@ def build_variables(scheme: ColorScheme, template_content: str) -> dict[str, str
             current_hex = _compute_manipulation(current_hex, op, int(amount_str))
 
         # Store the full manipulation chain result
-        manip_key = base_name + "." + ".".join(manip_parts)
+        manip_key = ".".join([base_name, *manip_parts])
         if manip_key not in variables:
             variables[manip_key] = current_hex
 
-        # Apply format modifier if present
-        if format_modifier:
-            mod_vars = _format_modifiers(manip_key, current_hex)
-            variables.update(mod_vars)
+        if modifiers and modifiers[0].startswith("alpha_"):
+            percent = int(modifiers[0].removeprefix("alpha_"))
+            if percent > 100:
+                raise ValueError(
+                    f"{{{full_key}}} asks for more than 100 percent opacity"
+                )
+            alpha_key = f"{manip_key}.{modifiers[0]}"
+            variables.update(_alpha_modifiers(alpha_key, current_hex, percent))
+        elif modifiers:
+            variables.update(_format_modifiers(manip_key, current_hex))
 
-    return variables
+    # Merged after the scan so a user variable never takes a modifier, and
+    # with colorice's own values last so they win a clash.
+    return {**(user_variables or {}), **variables}

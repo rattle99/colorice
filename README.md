@@ -166,7 +166,7 @@ colorice wallpaper.jpg --dry-run --apply
 
 ## Template system
 
-Colorice includes a pywal-style template engine. Templates use `{color0}` through `{color15}`, `{background}`, `{foreground}`, `{cursor}`, and `{wallpaper}` placeholders.
+Colorice includes a pywal-style template engine. Templates use `{color0}` through `{color15}`, `{background}`, `{foreground}`, `{cursor}`, and `{wallpaper}` placeholders, and your own values from `[variables]` (see [Variables](#variables)).
 
 Edit `~/.config/colorice/config.toml` to map templates to output paths:
 
@@ -210,11 +210,13 @@ Format modifiers (always last in the chain):
 - `.rgb` — `rgb(26,43,60)`
 - `.rgba` — `rgba(26,43,60,1.0)`
 
+Transparency: `.alpha_N` gives the colour as `#rrggbbaa` with N percent opacity, N from 0 to 100, so `{color0.alpha_80}` gives `#1a2b3ccc`. It comes straight after the colour name or after the manipulations, as in `{color4.lighten_10.alpha_50}`. Only `.strip` may follow it: `{color0.alpha_80.strip}` gives `1a2b3ccc`. A number above 100 is an error, and the template or hook that uses it is skipped with a warning.
+
 ### Differences from pywal
 
 - `.rgb` gives `rgb(26,43,60)` here and `26,43,60` in pywal.
 - `.red`, `.green` and `.blue` give 0-255 integers here and 0-1 decimals in pywal.
-- `{alpha}` is always `100` and `.rgba` always ends in `1.0`, because colorice has no alpha setting.
+- `{alpha}` is always `100` and `.rgba` always ends in `1.0`, because colorice has no alpha setting. To write a transparent colour, use `.alpha_N`, as in `{color0.alpha_80}`.
 - `.xrgba`, `.alpha`, `.alpha_dec`, `.decimal`, `.octal` and the call form `.lighten(20)` are not supported; use `.lighten_20`, `.darken_20`, `.saturate_20` or `.desaturate_20`.
 
 ### Hooks
@@ -247,6 +249,23 @@ dunst    = "pgrep -x dunst >/dev/null && { dunstctl reload 2>/dev/null || pkill 
 mako     = "pgrep -x mako >/dev/null && makoctl reload >/dev/null 2>&1 || true"
 cava     = "pkill -USR2 -x cava || true"
 ```
+
+### Variables
+
+The `[variables]` table of `config.toml` holds your own text, such as a font name, so you write it once and use it in several templates and hooks:
+
+```toml
+[variables]
+font = "JetBrains Mono 11"
+
+[hooks]
+gtk_font = "gsettings set org.gnome.desktop.interface monospace-font-name {font}"
+```
+
+A template uses it the same way: the line `font = {font}` under `[global]` in your copy of `dunst-colors.conf` renders as `font = JetBrains Mono 11`. Every template can use a variable, bundled or your own, and so can every hook, where the value is quoted for the shell like any other placeholder.
+
+- **Names**: letters, digits and underscores, not starting with a digit. The names colorice fills in itself are refused: `color0` to `color15`, `background`, `foreground`, `cursor`, `wallpaper` and `alpha`, and also `mode`, `accent`, `on_accent`, `surface`, `surface_alt`, `selection`, `border`, `muted`, `error`, `warning` and `success`, which are kept for a later version.
+- **Values**: text, in quotes. A variable takes no modifiers, so `{font.strip}` stays as written.
 
 ### Defaults
 

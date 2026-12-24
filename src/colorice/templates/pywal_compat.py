@@ -6,6 +6,7 @@ manipulation filters (.lighten_20, .darken_15, etc.).
 """
 
 import re
+from collections.abc import Mapping
 
 from colorice.scheme import ColorScheme
 from colorice.templates.variables import build_variables
@@ -14,14 +15,19 @@ from colorice.templates.variables import build_variables
 _PLACEHOLDER_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_.]*)\}")
 
 
-def render(scheme: ColorScheme, template_content: str) -> str:
+def render(
+    scheme: ColorScheme,
+    template_content: str,
+    user_variables: Mapping[str, str] | None = None,
+) -> str:
     """Render a template string by substituting color variables.
 
     Placeholders like {color0}, {background.strip}, {color4.lighten_20}
-    are replaced with their resolved values. Unknown placeholders are
-    left unchanged. Escaped braces {{ and }} become literal { and }.
+    and the names in user_variables are replaced with their resolved values.
+    Unknown placeholders are left unchanged. Escaped braces {{ and }} become
+    literal { and }.
     """
-    variables = build_variables(scheme, template_content)
+    variables = build_variables(scheme, template_content, user_variables)
 
     # Temporarily replace escaped braces so they're not matched
     content = template_content.replace("{{", "\x00LBRACE\x00")

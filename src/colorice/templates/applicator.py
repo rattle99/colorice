@@ -74,17 +74,24 @@ def apply_all_templates(
     Returns:
         List of output paths that were written (empty if dry_run).
     """
-    written = _render_bundled(scheme, config.template_dir, dry_run, quiet)
+    written = _render_bundled(scheme, config, dry_run, quiet)
     entries = _apply_entries(scheme, config, dry_run, quiet)
     if not dry_run:
         written += [entry.output for entry in entries]
     if not no_hooks:
-        hooks.run(scheme, entries, config.hooks, dry_run=dry_run, quiet=quiet)
+        hooks.run(
+            scheme,
+            entries,
+            config.hooks,
+            dry_run=dry_run,
+            quiet=quiet,
+            user_variables=config.variables,
+        )
     return written
 
 
 def _render_bundled(
-    scheme: ColorScheme, template_dir: str, dry_run: bool, quiet: bool
+    scheme: ColorScheme, config: ColoriceConfig, dry_run: bool, quiet: bool
 ) -> list[str]:
     """Render every manifest row into the rendered folder."""
     root = rendered_dir()
@@ -94,7 +101,7 @@ def _render_bundled(
         mapping = TemplateMapping(
             name=row.template, input=row.template, output=row.path(root)
         )
-        rendered = _render(scheme, mapping, template_dir)
+        rendered = _render(scheme, mapping, config)
         if rendered is None:
             continue
         text, user_copy = rendered
@@ -155,7 +162,7 @@ def _apply_entries(
     """
     done: list[TemplateMapping] = []
     for mapping in config.templates:
-        rendered = _render(scheme, mapping, config.template_dir)
+        rendered = _render(scheme, mapping, config)
         if rendered is None:
             continue
         text, _ = rendered
@@ -172,20 +179,21 @@ def _apply_entries(
 
 
 def _render(
-    scheme: ColorScheme, mapping: TemplateMapping, template_dir: str
+    scheme: ColorScheme, mapping: TemplateMapping, config: ColoriceConfig
 ) -> tuple[str, bool] | None:
     """Render a mapping's template, with whether the user's copy was used.
 
-    Returns None, after a warning, when the template cannot be found, read or
-    rendered.
+    The template is looked up in the config's template folder and gets its
+    [variables]. Returns None, after a warning, when the template cannot be
+    found, read or rendered.
     """
-    source = find_template(mapping.input, template_dir)
+    source = find_template(mapping.input, config.template_dir)
     if source is None:
-        path = os.path.join(template_dir, mapping.input)
+        path = os.path.join(config.template_dir, mapping.input)
         _warn(f"template not found: {path} ({mapping.name})")
         return None
     try:
-        text = render(scheme, source.file.read_text(encoding="utf-8"))
+        text = render(scheme, source.file.read_text(encoding="utf-8"), config.variables)
     except (OSError, ValueError) as e:
         _warn(f"failed to render {mapping.name}: {e}")
         return None
