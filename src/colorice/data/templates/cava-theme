@@ -1,7 +1,6 @@
 # colorice theme - generated from {wallpaper}
 # For cava 0.10.6 and later; older versions need cava.conf, which rewrites the config.
-# Usage: write this file to ~/.config/cava/themes/colorice, then add
-# theme = 'colorice' under [color] in ~/.config/cava/config.
+# Usage: run "colorice --apply --dry-run" for the line that loads this file.
 
 [color]
 background = '{background}'

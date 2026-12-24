@@ -1,8 +1,7 @@
 -- colorice theme, generated from {wallpaper}
 -- For Hyprland 0.57 and later; Hyprland 0.56 and older use hyprland-colors.conf.
--- Usage: place this file next to hyprland.lua as colorice-colors.lua, load it
--- in hyprland.lua and use its values inside general in hl.config:
---   local colors = require("colorice-colors")
+-- Usage: run "colorice --apply --dry-run" for the line that loads this file.
+-- Then use its values inside general in hl.config:
 --   hl.config({{
 --       general = {{
 --           col = {{ active_border = colors.color4 }},

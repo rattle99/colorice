@@ -3,23 +3,26 @@
 Renders every bundled colours template into the rendered folder, then each
 configured [[templates]] entry to its own output, followed by its hook. A
 template that cannot be found, read, rendered or written is reported and
-skipped.
+skipped. For each installed app whose file this run created, it prints the line
+that loads the file; a dry run prints every app's line.
 """
 
 import functools
 import importlib.resources
 import os
+import shutil
 import subprocess
 import sys
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from importlib.resources.abc import Traversable
 from pathlib import Path
 
 from colorice.config import ColoriceConfig, TemplateMapping
-from colorice.output import write_text
+from colorice.output import WriteResult, write_text
 from colorice.paths import rendered_dir
 from colorice.scheme import ColorScheme
-from colorice.templates.manifest import BUNDLED_TEMPLATES
+from colorice.templates.manifest import BUNDLED_TEMPLATES, BundledTemplate
 from colorice.templates.pywal_compat import render
 
 
@@ -75,38 +78,67 @@ def apply_all_templates(
     return written
 
 
-def _bundled_mappings() -> list[TemplateMapping]:
-    """Each manifest row as a mapping into the rendered folder."""
-    folder = rendered_dir()
-    return [
-        TemplateMapping(
-            name=row.template,
-            input=row.template,
-            output=os.path.join(folder, row.rendered),
-        )
-        for row in BUNDLED_TEMPLATES
-    ]
-
-
 def _render_bundled(
     scheme: ColorScheme, template_dir: str, dry_run: bool, quiet: bool
 ) -> list[str]:
     """Render every manifest row into the rendered folder."""
+    root = rendered_dir()
     written: list[str] = []
-    for mapping in _bundled_mappings():
+    created: list[BundledTemplate] = []
+    for row in BUNDLED_TEMPLATES:
+        mapping = TemplateMapping(
+            name=row.template, input=row.template, output=row.path(root)
+        )
         rendered = _render(scheme, mapping, template_dir)
         if rendered is None:
             continue
         text, user_copy = rendered
         if dry_run:
             if not quiet:
-                mark = " (your copy)" if user_copy else ""
-                print(f"  [dry-run] {mapping.name} -> {mapping.output}{mark}")
-        elif _write(mapping, text, quiet):
+                _print_dry_run(row, root, user_copy)
+            continue
+        result = _write(mapping, text, quiet)
+        if result is not None:
             written.append(mapping.output)
+            if result.created:
+                created.append(row)
     if not dry_run:
-        _status(f"Rendered {len(written)} templates to {rendered_dir()}", quiet)
+        _status(f"Rendered {len(written)} templates to {root}", quiet)
+        if not quiet:
+            _print_load_lines(_load_lines(_installed(created), root))
     return written
+
+
+def _print_dry_run(row: BundledTemplate, root: str, user_copy: bool) -> None:
+    """Print the row's destination and, beneath it, the line that loads it."""
+    mark = " (your copy)" if user_copy else ""
+    print(f"  [dry-run] {row.template} -> {row.path(root)}{mark}")
+    line = row.load_line(root)
+    if line is not None:
+        print(f"    {line}")
+
+
+def _installed(rows: Iterable[BundledTemplate]) -> list[BundledTemplate]:
+    """The rows whose program is on PATH."""
+    return [row for row in rows if row.program and shutil.which(row.program)]
+
+
+def _load_lines(rows: Sequence[BundledTemplate], root: str) -> list[str]:
+    """Each row's program and line, the programs padded to one column."""
+    width = max((len(row.program or "") for row in rows), default=0)
+    return [f"{row.program or '':<{width}}  {row.load_line(root)}" for row in rows]
+
+
+def _print_load_lines(lines: Sequence[str]) -> None:
+    """Print the lines under one heading, on stderr; nothing when there are none."""
+    if not lines:
+        return
+    print("  To use them, add one line per app:", file=sys.stderr)
+    for line in lines:
+        print(f"    {line}", file=sys.stderr)
+    print(
+        '  Run "colorice --apply --dry-run" to see these lines again.', file=sys.stderr
+    )
 
 
 def _apply_entries(
@@ -127,7 +159,7 @@ def _apply_entries(
             if not quiet:
                 print(f"  [dry-run] {mapping.name} -> {mapping.output}")
                 print(text)
-        elif _write(mapping, text, quiet):
+        elif _write(mapping, text, quiet) is not None:
             written.append(mapping.output)
             _status(f"Applied {mapping.name} -> {mapping.output}", quiet)
         else:
@@ -185,16 +217,16 @@ def _render(
     return text, source.user_copy
 
 
-def _write(mapping: TemplateMapping, text: str, quiet: bool) -> bool:
-    """Write a rendered template; False, after a warning, when that fails."""
+def _write(mapping: TemplateMapping, text: str, quiet: bool) -> WriteResult | None:
+    """Write a rendered template; None, after a warning, when that fails."""
     try:
-        backup = write_text(mapping.output, text).backup
+        result = write_text(mapping.output, text)
     except (OSError, ValueError) as e:
         _warn(f"failed to write {mapping.name}: {e}")
-        return False
-    if backup is not None:
-        _status(f"Kept the previous {mapping.output} as {backup}", quiet)
-    return True
+        return None
+    if result.backup is not None:
+        _status(f"Kept the previous {mapping.output} as {result.backup}", quiet)
+    return result
 
 
 def _status(message: str, quiet: bool) -> None:

@@ -1,6 +1,5 @@
 -- colorice theme — generated from {wallpaper}
--- Usage: place in ~/.config/nvim/colors/colorice.lua
--- then run :colorscheme colorice  or add  vim.cmd("colorscheme colorice")  to init.lua
+-- Usage: run "colorice --apply --dry-run" for the line that loads this file.
 
 vim.cmd("highlight clear")
 if vim.fn.exists("syntax_on") == 1 then vim.cmd("syntax reset") end

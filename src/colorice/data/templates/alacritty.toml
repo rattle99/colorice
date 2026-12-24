@@ -1,5 +1,5 @@
 # colorice theme — generated from {wallpaper}
-# Usage: add `import = ["~/.config/alacritty/colorice-theme.toml"]` to alacritty.toml
+# Usage: run "colorice --apply --dry-run" for the line that loads this file.
 
 [colors.primary]
 background = "{background}"

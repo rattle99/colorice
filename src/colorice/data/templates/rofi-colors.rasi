@@ -1,5 +1,5 @@
 /* colorice theme — generated from {wallpaper} */
-/* Usage: add `@import "~/.config/rofi/colorice-colors.rasi"` to your rofi theme */
+/* Usage: run "colorice --apply --dry-run" for the line that loads this file. */
 
 * {{
     background:      {background};

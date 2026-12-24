@@ -1,6 +1,5 @@
 ! colorice theme — generated from {wallpaper}
-! Usage: add `#include "/path/to/colorice-xresources"` to ~/.Xresources
-! then run: xrdb -merge ~/.Xresources
+! Usage: run "colorice --apply --dry-run" for the line that loads this file.
 
 *foreground:   {foreground}
 *background:   {background}

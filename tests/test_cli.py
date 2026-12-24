@@ -1,5 +1,6 @@
 """The command line run in process, and the pipeline's extraction cache."""
 
+import importlib.resources
 import json
 import os
 import shlex
@@ -108,12 +109,59 @@ def test_dry_run_writes_nothing_and_marks_user_copy(image, capsys):
     _write_user_template("kitty.conf", "mine\n")
     main([str(image), "--no-preview", "--dry-run"])
     folder = rendered_dir()
-    assert capsys.readouterr().out.splitlines() == [
-        f"  [dry-run] {row.template} -> {os.path.join(folder, row.rendered)}"
-        + (" (your copy)" if row.template == "kitty.conf" else "")
-        for row in BUNDLED_TEMPLATES
-    ]
+    expected = []
+    for row in BUNDLED_TEMPLATES:
+        mark = " (your copy)" if row.template == "kitty.conf" else ""
+        expected.append(f"  [dry-run] {row.template} -> {row.path(folder)}{mark}")
+        if row.line is not None:
+            expected.append(f"    {row.load_line(folder)}")
+    assert capsys.readouterr().out.splitlines() == expected
     assert _contents(data_dir()) == []
+
+
+def test_first_apply_prints_lines_for_installed_apps(
+    saved_scheme, tmp_path, monkeypatch, capsys
+):
+    programs = tmp_path / "bin"
+    programs.mkdir()
+    (programs / "kitty").touch()
+    (programs / "kitty").chmod(0o755)
+    monkeypatch.setenv("PATH", str(programs))
+    root = rendered_dir()
+    kitty = f"include {os.path.join(root, 'kitty.conf')}"
+    foot = f"include={os.path.join(root, 'foot.ini')}"
+    main(["--apply", "--no-hooks"])
+    first = capsys.readouterr().err
+    main(["--apply", "--no-hooks"])
+    second = capsys.readouterr().err
+    main(["--apply", "--no-hooks", "--dry-run"])
+    dry_run = capsys.readouterr().out
+    assert kitty in first
+    assert foot not in first
+    assert kitty not in second
+    assert kitty in dry_run
+    assert foot in dry_run
+
+
+def test_init_marks_only_changed_copies(capsys):
+    packaged = importlib.resources.files("colorice.data.templates")
+    names = {entry.name for entry in packaged.iterdir() if entry.is_file()}
+    _write_user_template("kitty.conf", "mine\n")
+    Path(default_template_dir(), "foot.ini").write_bytes(
+        packaged.joinpath("foot.ini").read_bytes()
+    )
+    main(["--init"])
+    marks = {}
+    for line in capsys.readouterr().out.splitlines():
+        mark, _, name = line.strip().partition(" ")
+        if name in names:
+            marks[name] = mark
+    assert set(marks) == names
+    assert [name for name in names if marks[name] == marks["kitty.conf"]] == [
+        "kitty.conf"
+    ]
+    kitty = Path(default_template_dir(), "kitty.conf").read_text(encoding="utf-8")
+    assert kitty == "mine\n"
 
 
 @pytest.mark.parametrize(

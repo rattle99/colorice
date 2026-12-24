@@ -1,6 +1,6 @@
 " colorice airline theme — generated from {wallpaper}
-" Usage: place in ~/.vim/autoload/airline/themes/colorice.vim
-" then set g:airline_theme = 'colorice' in vimrc
+" Usage: the vim line that "colorice --apply --dry-run" prints also loads this file.
+" Then set g:airline_theme = 'colorice' in vimrc.
 
 let g:airline#themes#colorice#palette = {}
 

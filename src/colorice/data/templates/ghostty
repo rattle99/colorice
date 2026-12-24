@@ -1,5 +1,5 @@
 # colorice theme — generated from {wallpaper}
-# Usage: add `config-file = ~/.config/ghostty/colorice-colors` to ~/.config/ghostty/config
+# Usage: run "colorice --apply --dry-run" for the line that loads this file.
 
 foreground             = {foreground}
 background             = {background}

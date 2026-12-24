@@ -84,42 +84,37 @@ Run `colorice --help` for the full flag list.
 
 ## Quick start
 
-> **Coming from pywal?** Setup is similar: uncomment the templates you want and point your apps at the rendered files. Templates use the same `{color0}` placeholders; a few modifiers differ, see [Template system](#template-system).
+> **Coming from pywal?** As with pywal, every bundled template is rendered on each run and you point each app at its rendered file once; there is nothing to uncomment first. Templates use the same `{color0}` placeholders; a few modifiers differ, see [Template system](#template-system).
 
-`colorice <image> --apply` renders every bundled template into `~/.local/share/colorice/rendered/` with no setup. Steps 1 and 2 are only needed to render a template to a different path or to edit one.
-
-**1. Install bundled templates and starter config**
+**1. Generate and apply**
 
 ```bash
-colorice --init
+colorice ~/wallpapers/example.jpg --apply
 ```
 
-Drops 26 templates into `~/.config/colorice/templates/` and a starter `config.toml` into `~/.config/colorice/`.
+colorice extracts colors, shows 4 palette variants to pick from, saves the scheme and renders every bundled template into `~/.local/share/colorice/rendered/`.
 
-**2. Pick which tools to theme**
+**2. Point each app at its file, once**
 
-Open `~/.config/colorice/config.toml` — every entry ships **commented out** so you opt in only to what you use. Uncomment the entries for your tools.
+The first run prints one line per installed app to add to that app's config, once. For example, with `~` where colorice prints the full path:
 
-**3. Wire each app to load the output**
+```
+kitty  include ~/.local/share/colorice/rendered/kitty.conf
+sway   include ~/.local/share/colorice/rendered/sway-colors.conf
+xrdb   xrdb -merge ~/.local/share/colorice/rendered/xresources
+```
 
-Each template's header (e.g. `~/.config/colorice/templates/kitty.conf`) describes how to integrate that tool. The pattern depends on the app:
+`colorice --apply --dry-run` lists the line for every bundled template again, whether or not the app is installed.
 
-- Most apps load colorice's output via an `include`, `source`, `import`, `require`, or `colorscheme`/`theme` directive in their own config (kitty, alacritty, hyprland, i3, sway, polybar, waybar, neovim, vim, zellij, ...).
+**3. Run it again whenever the wallpaper changes**
+
+Each run rewrites the rendered files at the same paths, so the lines you added keep working. `colorice --apply` re-applies the saved scheme without extracting again.
+
+### Customizing
+
+`colorice --init` copies the bundled templates into `~/.config/colorice/templates/` and a starter `config.toml` into `~/.config/colorice/`, for editing. A copy in `~/.config/colorice/templates/` is rendered instead of the bundled template; delete it to go back to the bundled one. `[[templates]]` entries in `config.toml` render a template to a path of your choice, see [Template system](#template-system).
+
 - dunst (1.8.0 or later), cava (0.10.6 or later) and picom (9 or later) can load a colors-only file (`dunst-colors.conf`, `cava-theme`, `picom-colors.conf`). For older versions the whole-config templates `dunst.conf`, `cava.conf` and `picom.conf` remain, and with those colorice rewrites the program's full config.
-
-**4. Generate and apply**
-
-```bash
-colorice ~/wallpapers/sunset.jpg --apply
-```
-
-Colorice extracts colors, shows 4 palette variants to pick from, then renders every configured template and reloads your apps.
-
-Re-apply later without re-extracting:
-
-```bash
-colorice --apply
-```
 
 ## One-keybind rice refresh
 
@@ -134,7 +129,7 @@ notify-send "Theme refreshed" "$(basename "$WALLPAPER")"
 Bind to `Mod+W` in your WM config and one hotkey:
 - Picks a random wallpaper
 - Generates a fresh scheme
-- Reskins every configured app live (kitty, hyprland, neovim, polybar, dunst, cava, …)
+- Renders every bundled template (kitty, hyprland, neovim, polybar, dunst, cava, ...)
 - Notifies on done
 
 ## Examples
@@ -143,7 +138,7 @@ Bind to `Mod+W` in your WM config and one hotkey:
 # Generate and interactively select a scheme
 colorice ~/wallpapers/sunset.jpg
 
-# Generate, select, and apply to all configured tools
+# Generate, select, and render every bundled template
 colorice ~/wallpapers/sunset.jpg --apply
 
 # Quiet mode, pipe JSON to stdout
@@ -178,7 +173,7 @@ hook = "killall -USR1 kitty"                      # optional shell command after
 
 The first time colorice is about to overwrite a file outside its own folders, it keeps the previous version in `~/.local/share/colorice/backups/`.
 
-Each template file's header (`~/.config/colorice/templates/<name>.*`) lists how to wire that specific tool.
+Run `colorice --apply --dry-run` to see the line that loads each bundled template's rendered file.
 
 ### Color manipulation
 
@@ -221,7 +216,7 @@ Format modifiers (always last in the chain):
 
 ## Troubleshooting
 
-- **Apply runs but apps don't change** — make sure each app's own config has the `include` / `source` / `colorscheme` directive (see step 3 of Quick start, and each template file's header).
+- **Apply runs but apps don't change** - make sure each app's own config has the line that loads its rendered file (see step 2 of Quick start; `colorice --apply --dry-run` lists every line), then reload the app.
 - **Hook fails for systemd-managed apps** — use `systemctl --user restart <app>` instead of `pkill <app>` (systemd will respawn it without your custom flags otherwise).
 - **Picom hook fails on slower machines** — increase the `sleep` value in the picom hook (default `0.5`).
 - **Color8 / comments look dim in some apps** — colorice enforces 4.5:1 against the terminal palette. Some apps bypass the terminal palette and hardcode their own colors (e.g. micro's default monokai theme uses hex values directly). Switch those apps to a colorscheme that uses ANSI named colors (e.g. `set colorscheme simple` in micro).
