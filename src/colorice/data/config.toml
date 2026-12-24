@@ -1,8 +1,8 @@
 # colorice configuration
 #
-# `colorice <image> --apply` needs nothing from this file: it renders every
-# bundled template into ~/.local/share/colorice/rendered/.
-# This file is for rendering a template to a path of your choice, including
+# `colorice <image> --apply` renders every bundled template into
+# ~/.local/share/colorice/rendered/, then runs the hooks at the end of this file.
+# [[templates]] entries render a template to a path of your choice, including
 # templates you wrote yourself.
 
 # [general]
@@ -11,13 +11,12 @@
 # Each [[templates]] entry renders one template:
 #   input   a file in your template folder, or the name of a bundled template
 #   output  where the rendered file goes
-#   hook    optional shell command run after the file is written
+#   hook    optional shell command, run once every file is written
 #
 # [[templates]]
 # name = "kitty"
 # input = "kitty.conf"
 # output = "~/.config/kitty/current-theme.conf"
-# hook = "killall -USR1 kitty"
 
 # Whole-config templates for older programs. Each replaces the program's
 # entire config; the first time, colorice keeps the previous file in
@@ -43,3 +42,19 @@
 # input = "picom.conf"
 # output = "~/.config/picom.conf"
 # hook = "pkill -q picom; sleep 0.5 && picom --daemon"  # increase sleep on slower machines if picom fails to restart
+
+# These run after every --apply; delete a line or set it to "" to switch it off, and --no-hooks skips them for one run.
+[hooks]
+kitty    = "pkill -USR1 -x kitty || true"
+hyprland = "pgrep -x Hyprland >/dev/null && hyprctl reload >/dev/null 2>&1 || true"
+i3       = "pgrep -x i3 >/dev/null && i3-msg reload >/dev/null 2>&1 || true"
+sway     = "pgrep -x sway >/dev/null && swaymsg reload >/dev/null 2>&1 || true"
+waybar   = "pkill -USR2 -x waybar || true"
+polybar  = "pkill -USR1 -x polybar || true"
+picom    = "pkill -USR1 -x picom || true"
+# dunst 1.12 or later reloads in place; an older dunst is stopped and starts again on the next notification.
+dunst    = "pgrep -x dunst >/dev/null && { dunstctl reload 2>/dev/null || pkill -x dunst; } || true"
+mako     = "pgrep -x mako >/dev/null && makoctl reload >/dev/null 2>&1 || true"
+cava     = "pkill -USR2 -x cava || true"
+# A hook can use any template value; colorice quotes it for the shell, so add no quotes:
+# wallpaper = "swww img {wallpaper}"

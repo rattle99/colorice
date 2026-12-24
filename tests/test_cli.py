@@ -11,6 +11,7 @@ import pytest
 from golden_helpers import write_images
 
 from colorice.cli import main
+from colorice.config import load_starter_config, starter_config
 from colorice.paths import (
     cache_dir,
     config_dir,
@@ -80,14 +81,17 @@ def test_second_extraction_uses_cache(image):
 
 
 @pytest.mark.parametrize(
-    ("flags", "data_contents"),
-    [(["-q"], []), (["--no-preview", "--apply", "--no-hooks"], ["rendered"])],
+    ("flags", "config_contents", "data_contents"),
+    [
+        (["-q"], [], []),
+        (["--no-preview", "--apply", "--no-hooks"], ["config.toml"], ["rendered"]),
+    ],
     ids=["quiet", "apply"],
 )
-def test_json_is_all_of_stdout(image, capsys, flags, data_contents):
+def test_json_is_all_of_stdout(image, capsys, flags, config_contents, data_contents):
     main([str(image), "-o", "-", *flags])
     json.loads(capsys.readouterr().out)
-    assert _contents(config_dir()) == []
+    assert _contents(config_dir()) == config_contents
     assert _contents(data_dir()) == data_contents
 
 
@@ -107,7 +111,7 @@ def test_apply_renders_saved_scheme_and_user_copy(saved_scheme, capsys):
 
 def test_dry_run_writes_nothing_and_marks_user_copy(image, capsys):
     _write_user_template("kitty.conf", "mine\n")
-    main([str(image), "--no-preview", "--dry-run"])
+    main([str(image), "--no-preview", "--dry-run", "--no-hooks"])
     folder = rendered_dir()
     expected = []
     for row in BUNDLED_TEMPLATES:
@@ -164,8 +168,27 @@ def test_init_marks_only_changed_copies(capsys):
     assert kitty == "mine\n"
 
 
+def test_first_apply_creates_starter_config(saved_scheme, hook_recorder, capsys):
+    path = Path(default_config_path())
+    starter = load_starter_config().hooks
+    main(["--apply", "--dry-run"])
+    out = capsys.readouterr().out
+    assert not path.exists()
+    assert all(command in out for command in starter.values())
+    main(["--apply"])
+    assert f"  Created {path}" in capsys.readouterr().err
+    assert path.read_bytes() == starter_config().read_bytes()
+    assert [name for name, _ in hook_recorder] == list(starter)
+    edited = b'[hooks]\nmine = "echo mine"\n'
+    path.write_bytes(edited)
+    main(["--apply"])
+    assert "Created" not in capsys.readouterr().err
+    assert path.read_bytes() == edited
+    assert hook_recorder[len(starter) :] == [("mine", "echo mine")]
+
+
 @pytest.mark.parametrize(
-    ("flags", "applied", "hook_ran"),
+    ("flags", "applied", "hooks_ran"),
     [
         (["--apply"], True, True),
         (["--apply", "--no-hooks"], True, False),
@@ -174,12 +197,10 @@ def test_init_marks_only_changed_copies(capsys):
     ids=["apply", "no hooks", "dry run"],
 )
 def test_entry_with_bundled_input(
-    saved_scheme, tmp_path, capsys, flags, applied, hook_ran
+    saved_scheme, tmp_path, capsys, hook_recorder, flags, applied, hooks_ran
 ):
     output = tmp_path / "dunstrc"
     output.write_text("old\n", encoding="utf-8")
-    marker = tmp_path / "hook-ran"
-    hook = f"touch {shlex.quote(str(marker))}"
     config = Path(default_config_path())
     config.parent.mkdir(parents=True)
     # json.dumps writes a valid TOML basic string.
@@ -188,7 +209,9 @@ def test_entry_with_bundled_input(
         'name = "dunst"\n'
         'input = "dunst.conf"\n'
         f"output = {json.dumps(str(output))}\n"
-        f"hook = {json.dumps(hook)}\n",
+        'hook = "echo entry"\n'
+        "[hooks]\n"
+        'after = "echo {wallpaper}"\n',
         encoding="utf-8",
     )
     main(flags)
@@ -199,4 +222,10 @@ def test_entry_with_bundled_input(
     assert (out == "") is applied
     assert (f"  [dry-run] dunst -> {output}" in out) is not applied
     assert (f"  Kept the previous {output} as " in err) is applied
-    assert marker.exists() is hook_ran
+    # The entry's hook comes first, then the table; a dry run lists them instead.
+    expected = [
+        ("dunst", "echo entry"),
+        ("after", f"echo {shlex.quote(saved_scheme.wallpaper)}"),
+    ]
+    assert hook_recorder == (expected if hooks_ran else [])
+    assert all(command in out for _, command in expected) is not applied

@@ -1,4 +1,4 @@
-"""A bad template or a failing hook never stops the run."""
+"""A bad template never stops the run."""
 
 import pytest
 
@@ -33,18 +33,3 @@ def test_bad_entry_warns_and_run_continues(
     assert len(written) == len(BUNDLED_TEMPLATES) + 1
     assert written[-1] == good
     assert len(capsys.readouterr().err.splitlines()) == 1
-
-
-def test_hook_failure_no_crash(sample_scheme, tmp_path):
-    """Hook that fails should warn but not abort."""
-    output = str(tmp_path / "out.sh")
-    config = ColoriceConfig(
-        template_dir=str(tmp_path),
-        templates=[
-            TemplateMapping(
-                name="test", input="colors.sh", output=output, hook="false"
-            ),
-        ],
-    )
-    written = apply_all_templates(sample_scheme, config, quiet=True)
-    assert output in written  # template still applied despite hook failure

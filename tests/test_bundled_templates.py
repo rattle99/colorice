@@ -3,8 +3,8 @@
 Every template renders all of its placeholders. The Hyprland and Waybar colour
 files bind each scheme name to its own colour, in a form the program reads. The
 colours-only dunst, cava and picom files set nothing but colours, quoted the way
-each program needs. The bundled config names only templates that exist, and none
-of its entries is active.
+each program needs. The bundled config names only templates that exist, none of
+its entries is active, and its hooks are the ten reload hooks, in order.
 """
 
 import importlib.resources
@@ -133,8 +133,21 @@ def test_config_inputs_exist_in_templates():
     assert inputs
     missing = sorted(set(inputs) - set(_TEMPLATE_NAMES))
     assert not missing, f"config.toml names missing templates: {missing}"
+    config = tomllib.loads(text)
     # --apply needs no entry, so the starter config only shows commented examples.
-    assert "templates" not in tomllib.loads(text), "config.toml has an active entry"
+    assert "templates" not in config, "config.toml has an active entry"
+    assert list(config["hooks"]) == [
+        "kitty",
+        "hyprland",
+        "i3",
+        "sway",
+        "waybar",
+        "polybar",
+        "picom",
+        "dunst",
+        "mako",
+        "cava",
+    ]
 
 
 def test_leftover_detector():

@@ -3,6 +3,8 @@
 import os
 import tempfile
 
+import pytest
+
 from colorice.config import ColoriceConfig, load_config
 
 
@@ -49,6 +51,11 @@ hook = "killall -USR1 kitty"
 name = "rofi"
 input = "rofi.rasi"
 output = "~/.config/rofi/colors.rasi"
+
+[hooks]
+zeta = "echo z"
+alpha = ""
+mid = "swww img {wallpaper}"
 """)
         f.flush()
         config = load_config(f.name)
@@ -58,6 +65,26 @@ output = "~/.config/rofi/colors.rasi"
     assert config.templates[0].hook == "killall -USR1 kitty"
     assert config.templates[1].hook is None
     assert config.template_dir == os.path.expanduser("~/my-templates")
+    assert list(config.hooks.items()) == [
+        ("zeta", "echo z"),
+        ("alpha", ""),
+        ("mid", "swww img {wallpaper}"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "[hooks]\nkitty = 1\n",
+        '[[templates]]\nname = "kitty"\ninput = "a"\noutput = "b"\nhook = ["x"]\n',
+    ],
+    ids=["hooks table", "entry hook"],
+)
+def test_non_string_hook_raises(tmp_path, text):
+    path = tmp_path / "config.toml"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match="kitty"):
+        load_config(str(path))
 
 
 def test_path_expansion():

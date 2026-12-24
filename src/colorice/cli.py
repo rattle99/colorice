@@ -20,6 +20,7 @@ from colorice import __version__
 from colorice.paths import default_config_path, default_output_path
 
 if TYPE_CHECKING:
+    from colorice.config import ColoriceConfig
     from colorice.scheme import ColorScheme
 
 
@@ -166,17 +167,44 @@ def _load_scheme_from_file(path: str) -> ColorScheme:
 
 def _apply_templates(scheme: ColorScheme, args: argparse.Namespace) -> None:
     """Render the bundled templates and the configured entries with scheme."""
-    from colorice.config import load_config
     from colorice.templates.applicator import apply_all_templates
 
-    config = load_config(args.config)
     apply_all_templates(
         scheme,
-        config,
+        _load_config(args),
         dry_run=args.dry_run,
         no_hooks=args.no_hooks,
         quiet=args.quiet,
     )
+
+
+def _load_config(args: argparse.Namespace) -> ColoriceConfig:
+    """The run's config: --config, else the default file, else the starter config.
+
+    With no --config and nothing at the default path, a real apply first writes
+    the starter config there. An existing config file is never changed.
+    """
+    from colorice.config import load_config, load_starter_config
+
+    path = default_config_path()
+    if args.config is not None or os.path.exists(path):
+        return load_config(args.config)
+    if not args.dry_run:
+        _create_starter_config(path, args.quiet)
+    return load_starter_config()
+
+
+def _create_starter_config(path: str, quiet: bool) -> None:
+    """Write the starter config to path and say so; warn when it cannot be written."""
+    from colorice.init_templates import install_default_config
+
+    try:
+        created = install_default_config(quiet=True)
+    except OSError as e:
+        print(f"  Warning: could not create {path}: {e}", file=sys.stderr)
+        return
+    if created and not quiet:
+        print(f"  Created {path}", file=sys.stderr)
 
 
 def main(argv: list[str] | None = None) -> None:

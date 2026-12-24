@@ -1,23 +1,24 @@
 """Template application orchestrator.
 
 Renders every bundled colours template into the rendered folder, then each
-configured [[templates]] entry to its own output, followed by its hook. A
-template that cannot be found, read, rendered or written is reported and
-skipped. For each installed app whose file this run created, it prints the line
-that loads the file; a dry run prints every app's line.
+configured [[templates]] entry to its own output, and once everything is
+written hands the hooks to colorice.hooks. A template that cannot be found,
+read, rendered or written is reported and skipped. For each installed app whose
+file this run created, it prints the line that loads the file; a dry run prints
+every app's line.
 """
 
 import functools
 import importlib.resources
 import os
 import shutil
-import subprocess
 import sys
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from importlib.resources.abc import Traversable
 from pathlib import Path
 
+from colorice import hooks
 from colorice.config import ColoriceConfig, TemplateMapping
 from colorice.output import WriteResult, write_text
 from colorice.paths import rendered_dir
@@ -61,12 +62,12 @@ def apply_all_templates(
     no_hooks: bool = False,
     quiet: bool = False,
 ) -> list[str]:
-    """Render the bundled templates, then each configured entry and its hook.
+    """Render the bundled templates and each configured entry, then run the hooks.
 
     Args:
         scheme: Color scheme to apply.
-        config: Configuration with the template folder and entries.
-        dry_run: If True, print what would be written instead of writing.
+        config: Configuration with the template folder, entries and hooks.
+        dry_run: If True, print what would be written and run instead.
         no_hooks: If True, skip post-apply hooks.
         quiet: If True, suppress status output; warnings still print.
 
@@ -74,7 +75,11 @@ def apply_all_templates(
         List of output paths that were written (empty if dry_run).
     """
     written = _render_bundled(scheme, config.template_dir, dry_run, quiet)
-    written += _apply_entries(scheme, config, dry_run, no_hooks, quiet)
+    entries = _apply_entries(scheme, config, dry_run, quiet)
+    if not dry_run:
+        written += [entry.output for entry in entries]
+    if not no_hooks:
+        hooks.run(scheme, entries, config.hooks, dry_run=dry_run, quiet=quiet)
     return written
 
 
@@ -142,14 +147,13 @@ def _print_load_lines(lines: Sequence[str]) -> None:
 
 
 def _apply_entries(
-    scheme: ColorScheme,
-    config: ColoriceConfig,
-    dry_run: bool,
-    no_hooks: bool,
-    quiet: bool,
-) -> list[str]:
-    """Render each [[templates]] entry to its output, followed by its hook."""
-    written: list[str] = []
+    scheme: ColorScheme, config: ColoriceConfig, dry_run: bool, quiet: bool
+) -> list[TemplateMapping]:
+    """Render each [[templates]] entry to its output.
+
+    Returns the entries that were written; in a dry run, those that would be.
+    """
+    done: list[TemplateMapping] = []
     for mapping in config.templates:
         rendered = _render(scheme, mapping, config.template_dir)
         if rendered is None:
@@ -159,41 +163,12 @@ def _apply_entries(
             if not quiet:
                 print(f"  [dry-run] {mapping.name} -> {mapping.output}")
                 print(text)
-        elif _write(mapping, text, quiet) is not None:
-            written.append(mapping.output)
-            _status(f"Applied {mapping.name} -> {mapping.output}", quiet)
+        elif _write(mapping, text, quiet) is None:
+            continue
         else:
-            continue  # a file that was not written gets no hook
-
-        # Run hook
-        if mapping.hook and not no_hooks and not dry_run:
-            try:
-                result = subprocess.run(
-                    mapping.hook,
-                    check=False,
-                    shell=True,
-                    timeout=10,
-                    capture_output=True,
-                    text=True,
-                )
-                if result.returncode != 0 and not quiet:
-                    print(
-                        f"  Warning: hook for {mapping.name} failed: "
-                        f"{result.stderr.strip()}",
-                        file=sys.stderr,
-                    )
-            except subprocess.TimeoutExpired:
-                print(
-                    f"  Warning: hook for {mapping.name} timed out",
-                    file=sys.stderr,
-                )
-            except Exception as e:
-                print(
-                    f"  Warning: hook for {mapping.name} error: {e}",
-                    file=sys.stderr,
-                )
-
-    return written
+            _status(f"Applied {mapping.name} -> {mapping.output}", quiet)
+        done.append(mapping)
+    return done
 
 
 def _render(

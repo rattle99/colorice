@@ -4,7 +4,11 @@ from pathlib import Path
 
 import pytest
 
+from colorice import hooks
 from colorice.scheme import ColorScheme
+
+# Kept before any test replaces it.
+_EXECUTE = hooks.execute
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -23,6 +27,32 @@ def isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
     monkeypatch.setenv("XDG_DATA_HOME", str(home / ".local" / "share"))
     monkeypatch.setenv("XDG_CACHE_HOME", str(home / ".cache"))
+
+
+@pytest.fixture(autouse=True)
+def refuse_hooks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail any test that would execute a hook: the starter config signals real programs."""
+
+    def refuse(name: str, command: str, quiet: bool) -> None:
+        pytest.fail(f"hook {name} would have run: {command}")
+
+    monkeypatch.setattr(hooks, "execute", refuse)
+
+
+@pytest.fixture
+def hook_recorder(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    """Record each hook as (name, command) instead of executing it."""
+    calls: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        hooks, "execute", lambda name, command, quiet: calls.append((name, command))
+    )
+    return calls
+
+
+@pytest.fixture
+def real_hooks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Execute hooks for real: only for tests of the executor, with their own commands."""
+    monkeypatch.setattr(hooks, "execute", _EXECUTE)
 
 
 @pytest.fixture

@@ -10,7 +10,7 @@
 - **WCAG contrast enforcement**: aims for 7:1 on text and 4.5:1 on colors against the background, adjustable with `--min-contrast`
 - **Pywal-style templates**: the same `{color0}` placeholders, with a few differences listed under [Template system](#template-system)
 - **Oklab manipulation filters**: derive shades inside templates with `{color4.lighten_20}`, `.darken_15`, `.saturate_10`
-- **26 bundled templates**, several with live-reload hooks (kitty, alacritty, hyprland, sway, i3, polybar, waybar, dunst, mako, rofi, swaylock, zellij, neovim, vim, cava, ...)
+- **26 bundled templates** (kitty, alacritty, hyprland, sway, i3, polybar, waybar, dunst, mako, rofi, swaylock, zellij, neovim, vim, cava, ...), and [reload hooks](#hooks) in the starter config, so running apps that load their file pick up the new colours after `--apply`
 
 ### 📸 In Action
 <p align="center">
@@ -92,7 +92,7 @@ Run `colorice --help` for the full flag list.
 colorice ~/wallpapers/example.jpg --apply
 ```
 
-colorice extracts colors, shows 4 palette variants to pick from, saves the scheme and renders every bundled template into `~/.local/share/colorice/rendered/`.
+colorice extracts colors, shows 4 palette variants to pick from, saves the scheme and renders every bundled template into `~/.local/share/colorice/rendered/`. The first time, it also writes a starter `~/.config/colorice/config.toml` that holds the [reload hooks](#hooks).
 
 **2. Point each app at its file, once**
 
@@ -108,7 +108,7 @@ xrdb   xrdb -merge ~/.local/share/colorice/rendered/xresources
 
 **3. Run it again whenever the wallpaper changes**
 
-Each run rewrites the rendered files at the same paths, so the lines you added keep working. `colorice --apply` re-applies the saved scheme without extracting again.
+Each run rewrites the rendered files at the same paths, so the lines you added keep working. The starter hooks then reload kitty, Hyprland, i3, sway, waybar, polybar, picom, dunst, mako and cava when they are running, so those apps pick up the new colours. `colorice --apply` re-applies the saved scheme without extracting again.
 
 ### Customizing
 
@@ -130,6 +130,7 @@ Bind to `Mod+W` in your WM config and one hotkey:
 - Picks a random wallpaper
 - Generates a fresh scheme
 - Renders every bundled template (kitty, hyprland, neovim, polybar, dunst, cava, ...)
+- Runs the hooks in `config.toml`, which reload the running apps
 - Notifies on done
 
 ## Examples
@@ -168,8 +169,9 @@ Edit `~/.config/colorice/config.toml` to map templates to output paths:
 name = "kitty"
 input = "kitty.conf"                              # file in ~/.config/colorice/templates/ or a bundled template name
 output = "~/.config/kitty/current-theme.conf"     # absolute path where the rendered file goes
-hook = "killall -USR1 kitty"                      # optional shell command after render
 ```
+
+An entry may also have a `hook`, a shell command run once every file is written; see [Hooks](#hooks).
 
 The first time colorice is about to overwrite a file outside its own folders, it keeps the previous version in `~/.local/share/colorice/backups/`.
 
@@ -207,6 +209,37 @@ Format modifiers (always last in the chain):
 - `{alpha}` is always `100` and `.rgba` always ends in `1.0`, because colorice has no alpha setting.
 - `.xrgba`, `.alpha`, `.alpha_dec`, `.decimal`, `.octal` and the call form `.lighten(20)` are not supported; use `.lighten_20`, `.darken_20`, `.saturate_20` or `.desaturate_20`.
 
+### Hooks
+
+Hooks are shell commands that `--apply` runs once every file is written. They live in the `[hooks]` table of `config.toml`, one `name = "command"` per line:
+
+```toml
+[hooks]
+kitty = "pkill -USR1 -x kitty || true"
+wallpaper = "swww img {wallpaper}"
+```
+
+- **Order**: first the `hook` of each `[[templates]]` entry whose file was written, in entry order, then the `[hooks]` table from top to bottom. A hook that fails or runs longer than 10 seconds prints a warning, and the others still run.
+- **Placeholders**: a hook can use every template placeholder: `{wallpaper}`, `{color4}`, `{background.strip}`, `{color1.lighten_20}` and so on. colorice quotes each value for the shell, so a path with spaces or quotes stays one word; do not put quotes around a placeholder yourself. `${name}` is left to the shell, and `{{`, `}}` and any `{name}` colorice does not know stay as written.
+- **Switching off**: delete the line or set it to `""`. `--no-hooks` skips every hook for one run. `--dry-run` runs none and lists each hook with its placeholders filled in.
+
+The first `--apply` on a new install writes the starter `config.toml`, which holds ten reload hooks. Each does nothing when its app is not installed or not running. An existing `config.toml` is never changed, so if you already have one, copy the block into it:
+
+```toml
+[hooks]
+kitty    = "pkill -USR1 -x kitty || true"
+hyprland = "pgrep -x Hyprland >/dev/null && hyprctl reload >/dev/null 2>&1 || true"
+i3       = "pgrep -x i3 >/dev/null && i3-msg reload >/dev/null 2>&1 || true"
+sway     = "pgrep -x sway >/dev/null && swaymsg reload >/dev/null 2>&1 || true"
+waybar   = "pkill -USR2 -x waybar || true"
+polybar  = "pkill -USR1 -x polybar || true"
+picom    = "pkill -USR1 -x picom || true"
+# dunst 1.12 or later reloads in place; an older dunst is stopped and starts again on the next notification.
+dunst    = "pgrep -x dunst >/dev/null && { dunstctl reload 2>/dev/null || pkill -x dunst; } || true"
+mako     = "pgrep -x mako >/dev/null && makoctl reload >/dev/null 2>&1 || true"
+cava     = "pkill -USR2 -x cava || true"
+```
+
 ## How it works
 
 1. **Extract** — KMeans clustering in Oklab color space, with farthest-first selection for perceptual diversity. Optional Felzenszwalb segmentation for region-aware extraction. Results are cached per-image.
@@ -216,7 +249,7 @@ Format modifiers (always last in the chain):
 
 ## Troubleshooting
 
-- **Apply runs but apps don't change** - make sure each app's own config has the line that loads its rendered file (see step 2 of Quick start; `colorice --apply --dry-run` lists every line), then reload the app.
+- **Apply runs but apps don't change** - make sure each app's own config has the line that loads its rendered file (see step 2 of Quick start; `colorice --apply --dry-run` lists every line). The [reload hooks](#hooks) cover ten apps and are only in a `config.toml` that colorice created; reload any other app yourself, or add a hook for it.
 - **Hook fails for systemd-managed apps** — use `systemctl --user restart <app>` instead of `pkill <app>` (systemd will respawn it without your custom flags otherwise).
 - **Picom hook fails on slower machines** — increase the `sleep` value in the picom hook (default `0.5`).
 - **Color8 / comments look dim in some apps** — colorice enforces 4.5:1 against the terminal palette. Some apps bypass the terminal palette and hardcode their own colors (e.g. micro's default monokai theme uses hex values directly). Switch those apps to a colorscheme that uses ANSI named colors (e.g. `set colorscheme simple` in micro).
@@ -225,8 +258,8 @@ Format modifiers (always last in the chain):
 
 ```
 ~/.config/colorice/
-  config.toml            Template configuration
-  templates/             Template files
+  config.toml            Hooks and template entries
+  templates/             Your copies of templates
 
 ~/.local/share/colorice/
   colors.json            Generated scheme

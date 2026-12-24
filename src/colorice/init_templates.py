@@ -8,6 +8,7 @@ import os
 import shutil
 from importlib.resources.abc import Traversable
 
+from colorice.config import starter_config
 from colorice.paths import default_config_path
 
 
@@ -23,9 +24,7 @@ def install_default_config(quiet: bool = False, force: bool = False) -> bool:
         return False
 
     os.makedirs(os.path.dirname(dest), exist_ok=True)
-    data_pkg = importlib.resources.files("colorice.data")
-    config_resource = data_pkg.joinpath("config.toml")
-    with importlib.resources.as_file(config_resource) as src_path:
+    with importlib.resources.as_file(starter_config()) as src_path:
         shutil.copy2(src_path, dest)
 
     if not quiet:
@@ -33,7 +32,7 @@ def install_default_config(quiet: bool = False, force: bool = False) -> bool:
         print(f"  {action} default config: {dest}")
         if not force:
             print(
-                "  --apply needs nothing from it; add [[templates]] entries"
+                "  It holds the hooks --apply runs; add [[templates]] entries"
                 " to render a template to a path of your choice."
             )
 
