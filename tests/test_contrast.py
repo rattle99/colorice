@@ -1,7 +1,9 @@
 """Tests for WCAG contrast ratio calculation."""
 
+import pytest
+
 from colorice.contrast import contrast_ratio, enforce_contrast, relative_luminance
-from colorice.oklab import hex_to_oklab, oklab_to_hex
+from colorice.oklab import hex_to_oklab, oklab_from_lch, oklab_to_hex
 
 
 def test_black_white_contrast():
@@ -52,3 +54,12 @@ def test_enforce_contrast_preserves_good_contrast():
     adjusted = enforce_contrast(fg, bg, min_ratio=7.0)
     adjusted_hex = oklab_to_hex(adjusted)
     assert adjusted_hex in ("#ffffff", "#fefefe", "#fdfdfd")  # minimal change
+
+
+@pytest.mark.parametrize(
+    ("bg", "expected"), [("#333333", "#ffffff"), ("#cccccc", "#000000")]
+)
+def test_enforce_contrast_falls_back_to_white_or_black(bg, expected):
+    """An unreachable target gives the extreme on the far side of the background."""
+    fg = oklab_from_lch(0.6, 0.12, 30.0)
+    assert oklab_to_hex(enforce_contrast(fg, hex_to_oklab(bg), 21.0)) == expected

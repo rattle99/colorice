@@ -35,6 +35,12 @@
 
 # [[templates]]
 # name = "hyprland"
+# input = "hyprland-colors.lua"
+# output = "~/.config/hypr/colorice-colors.lua"
+
+# For Hyprland 0.56 and older.
+# [[templates]]
+# name = "hyprland-legacy"
 # input = "hyprland-colors.conf"
 # output = "~/.config/hypr/colorice-colors.conf"
 
@@ -112,11 +118,11 @@
 
 # ── Audio visualizers ─────────────────────────────────────────────────────────
 
-[[templates]]
-name = "cava"
-input = "cava.conf"
-output = "~/.config/cava/config"
-hook = "pgrep cava >/dev/null && pkill -USR2 cava || true"
+# [[templates]]
+# name = "cava"
+# input = "cava.conf"
+# output = "~/.config/cava/config"
+# hook = "pgrep cava >/dev/null && pkill -USR2 cava || true"
 
 # ── Generic ───────────────────────────────────────────────────────────────────
 

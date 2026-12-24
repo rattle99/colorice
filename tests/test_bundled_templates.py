@@ -1,0 +1,101 @@
+"""Tests for the bundled templates and the bundled config.
+
+Every template renders all of its placeholders. The Hyprland and Waybar colour
+files bind each scheme name to its own colour, in a form the program reads. The
+bundled config names only templates that exist, and none of its entries is active.
+"""
+
+import importlib.resources
+import re
+import tomllib
+
+import pytest
+
+from colorice.scheme import ColorScheme
+from colorice.templates.pywal_compat import render
+
+_TEMPLATES = importlib.resources.files("colorice.data.templates")
+_TEMPLATE_NAMES = sorted(
+    entry.name for entry in _TEMPLATES.iterdir() if entry.is_file()
+)
+_CONFIG = importlib.resources.files("colorice.data").joinpath("config.toml")
+
+# Only names the engine knows count: rendered Lua, CSS and KDL keep plain braces.
+# Anything may follow the name, so a mistyped modifier is caught as well.
+_KNOWN_PLACEHOLDER_RE = re.compile(
+    r"\{(?:color\d+|background|foreground|cursor|wallpaper|alpha)[\w.]*\}"
+)
+
+# Matches commented entries too, since every bundled [[templates]] block is commented out.
+_CONFIG_INPUT_RE = re.compile(
+    r'^[ \t]*#?[ \t]*input[ \t]*=[ \t]*"([^"]+)"', re.MULTILINE
+)
+
+
+def _render_bundled(scheme: ColorScheme, name: str) -> str:
+    """Render the bundled template called name with scheme."""
+    return render(scheme, _TEMPLATES.joinpath(name).read_text(encoding="utf-8"))
+
+
+def _leftover_placeholders(text: str) -> list[str]:
+    """Return the placeholders on a known base name that rendering left in text."""
+    return _KNOWN_PLACEHOLDER_RE.findall(text)
+
+
+@pytest.mark.parametrize("name", _TEMPLATE_NAMES)
+def test_bundled_template_renders_every_placeholder(sample_scheme, name):
+    leftovers = _leftover_placeholders(_render_bundled(sample_scheme, name))
+    assert not leftovers, f"{name} leaves placeholders unrendered: {leftovers}"
+
+
+# value_format wraps the rrggbb digits. Hyprland files use rgba because hyprlang
+# starts a comment at any #, so a #rrggbb value reads as empty. The waybar
+# pattern also matches a malformed @define-color line, as an empty pair.
+@pytest.mark.parametrize(
+    ("name", "entry_re", "value_format"),
+    [
+        ("hyprland-colors.conf", r"^\$(\w+) *= *(.*)$", "rgba({}ff)"),
+        ("hyprland-colors.lua", r"^ *(\w+) *= *(.*?),?$", '"rgba({}ff)"'),
+        ("waybar-colors.css", r"^@define-color(?: (\w+) (.*);$)?", "#{}"),
+    ],
+    ids=["hyprland-colors.conf", "hyprland-colors.lua", "waybar-colors.css"],
+)
+def test_color_file_binds_each_name_to_its_color(
+    sample_scheme, name, entry_re, value_format
+):
+    colors = sample_scheme.special | sample_scheme.to_json()["colors"]
+    expected = sorted(
+        (key, value_format.format(color.removeprefix("#")))
+        for key, color in colors.items()
+    )
+    text = _render_bundled(sample_scheme, name)
+    assert sorted(re.findall(entry_re, text, re.MULTILINE)) == expected
+
+
+def test_hyprland_lua_returns_one_table(sample_scheme):
+    text = _render_bundled(sample_scheme, "hyprland-colors.lua")
+    assert len(re.findall(r"^return \{", text, re.MULTILINE)) == 1
+    assert text.count("{") == text.count("}")
+
+
+# Waybar is GTK 3, whose CSS has @define-color but no custom properties or :root.
+def test_waybar_colors_have_no_custom_properties(sample_scheme):
+    text = _render_bundled(sample_scheme, "waybar-colors.css")
+    assert not re.search(r"^\s*--", text, re.MULTILINE)
+    assert ":root" not in text
+
+
+def test_config_inputs_exist_in_templates():
+    text = _CONFIG.read_text(encoding="utf-8")
+    inputs = _CONFIG_INPUT_RE.findall(text)
+    assert inputs
+    missing = sorted(set(inputs) - set(_TEMPLATE_NAMES))
+    assert not missing, f"config.toml names missing templates: {missing}"
+    # Users opt in to each template, so the starter config renders none.
+    assert "templates" not in tomllib.loads(text), "config.toml has an active entry"
+
+
+def test_leftover_detector():
+    found = _leftover_placeholders("x {color16} {background.nope} {color0.} y")
+    assert found == ["{color16}", "{background.nope}", "{color0.}"]
+    assert _leftover_placeholders("a { b } {unknown_name}") == []

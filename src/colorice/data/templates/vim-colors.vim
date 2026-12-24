@@ -1,6 +1,6 @@
 " colorice theme — generated from {wallpaper}
-" Usage: place in ~/.config/vim/colors/colorice.vim
-" then add `colorscheme colorice` to ~/.vimrc or ~/.config/vim/vimrc
+" Usage: place in ~/.vim/colors/colorice.vim
+" then add `colorscheme colorice` to ~/.vimrc
 
 highlight clear
 if exists("syntax_on")
