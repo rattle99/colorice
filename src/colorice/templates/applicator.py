@@ -9,8 +9,9 @@ import subprocess
 import sys
 
 from colorice.config import ColoriceConfig
+from colorice.output import write_text
 from colorice.scheme import ColorScheme
-from colorice.templates.pywal_compat import apply_template
+from colorice.templates.pywal_compat import render
 
 
 def apply_all_templates(
@@ -45,9 +46,9 @@ def apply_all_templates(
             continue
 
         try:
-            rendered = apply_template(
-                scheme, template_path, mapping.output, dry_run=dry_run
-            )
+            with open(template_path, encoding="utf-8") as f:
+                rendered = render(scheme, f.read())
+            backup = None if dry_run else write_text(mapping.output, rendered).backup
         except Exception as e:
             print(
                 f"  Warning: failed to render {mapping.name}: {e}",
@@ -63,6 +64,11 @@ def apply_all_templates(
             written.append(mapping.output)
             if not quiet:
                 print(f"  Applied {mapping.name} → {mapping.output}")
+                if backup is not None:
+                    print(
+                        f"  Kept the previous {mapping.output} as {backup}",
+                        file=sys.stderr,
+                    )
 
         # Run hook
         if mapping.hook and not no_hooks and not dry_run:

@@ -1,7 +1,7 @@
 """Template variable resolver.
 
 Builds a flat dict[str, str] from a ColorScheme for template substitution.
-Supports pywal-compatible base variables, format modifiers, and Oklab
+Supports pywal-style base variables, format modifiers, and Oklab
 color manipulation filters.
 """
 

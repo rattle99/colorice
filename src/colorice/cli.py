@@ -138,7 +138,7 @@ def _load_scheme_from_file(path: str) -> ColorScheme:
     """Load a ColorScheme from an existing JSON file."""
     from colorice.scheme import ColorScheme
 
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         try:
             data = json.load(f)
         except json.JSONDecodeError as e:
@@ -294,10 +294,15 @@ def main(argv: list[str] | None = None) -> None:
 
     # Write output (skip if --dry-run)
     if not args.dry_run:
-        selected.write(args.output)
+        result = selected.write(args.output)
 
         if not args.quiet:
             print(f"\n  Scheme written to {args.output}", file=sys.stderr)
+            if result is not None and result.backup is not None:
+                print(
+                    f"  Kept the previous {args.output} as {result.backup}",
+                    file=sys.stderr,
+                )
 
     # Apply templates
     if args.apply or args.dry_run:

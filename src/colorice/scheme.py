@@ -1,8 +1,9 @@
 """ColorScheme dataclass and JSON serialization."""
 
 import json
-import os
 from dataclasses import dataclass
+
+from colorice.output import WriteResult, write_text
 
 
 @dataclass
@@ -34,7 +35,7 @@ class ColorScheme:
         }
 
     def to_json(self) -> dict:
-        """JSON output format (compatible with pywal)."""
+        """JSON output format (pywal-style)."""
         return {
             "wallpaper": self.wallpaper,
             "mood": self.mood,
@@ -43,8 +44,8 @@ class ColorScheme:
             "colors": {f"color{i}": c for i, c in enumerate(self.colors)},
         }
 
-    def write(self, path: str) -> None:
-        """Write JSON to path, or stdout if path is '-'."""
+    def write(self, path: str) -> WriteResult | None:
+        """Write JSON to path, or stdout if path is '-' (then the result is None)."""
         import sys
 
         data = self.to_json()
@@ -52,8 +53,5 @@ class ColorScheme:
         if path == "-":
             json.dump(data, sys.stdout, indent=2)
             sys.stdout.write("\n")
-        else:
-            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-            with open(path, "w") as f:
-                json.dump(data, f, indent=2)
-                f.write("\n")
+            return None
+        return write_text(path, json.dumps(data, indent=2) + "\n")

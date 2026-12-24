@@ -174,6 +174,8 @@ output = "~/.config/kitty/current-theme.conf"     # absolute path where the rend
 hook = "killall -USR1 kitty"                      # optional shell command after render
 ```
 
+The first time colorice is about to overwrite a file outside its own folders, it keeps the previous version in `~/.local/share/colorice/backups/`.
+
 Each template file's header (`~/.config/colorice/templates/<name>.*`) lists how to wire that specific tool.
 
 ### Color manipulation

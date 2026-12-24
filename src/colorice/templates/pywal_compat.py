@@ -1,11 +1,10 @@
-"""Pywal-compatible template engine.
+"""Pywal-style template engine.
 
-Reads templates with {color0}..{color15}, {background}, etc. placeholders
-and performs substitution. Supports pywal format modifiers (.strip, .rgb, etc.)
-and colorice color manipulation filters (.lighten_20, .darken_15, etc.).
+Substitutes {color0}..{color15}, {background}, etc. placeholders in template
+text. Supports pywal format modifiers (.strip, .rgb, etc.) and colorice color
+manipulation filters (.lighten_20, .darken_15, etc.).
 """
 
-import os
 import re
 
 from colorice.scheme import ColorScheme
@@ -41,33 +40,3 @@ def render(scheme: ColorScheme, template_content: str) -> str:
     content = content.replace("\x00RBRACE\x00", "}")
 
     return content
-
-
-def apply_template(
-    scheme: ColorScheme,
-    template_path: str,
-    output_path: str,
-    dry_run: bool = False,
-) -> str:
-    """Read a template file, render it, and write the output.
-
-    Args:
-        scheme: Color scheme to apply.
-        template_path: Path to the template file.
-        output_path: Path to write the rendered output.
-        dry_run: If True, return rendered content without writing.
-
-    Returns:
-        The rendered content.
-    """
-    with open(template_path) as f:
-        template_content = f.read()
-
-    rendered = render(scheme, template_content)
-
-    if not dry_run:
-        os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
-        with open(output_path, "w") as f:
-            f.write(rendered)
-
-    return rendered
