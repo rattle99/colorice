@@ -4,6 +4,7 @@ import importlib.resources
 import json
 import os
 import shlex
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -21,7 +22,7 @@ from colorice.paths import (
     default_template_dir,
     rendered_dir,
 )
-from colorice.pipeline import extract_colors
+from colorice.pipeline import Options, extract_colors, generate
 from colorice.templates.manifest import BUNDLED_TEMPLATES
 
 
@@ -47,22 +48,27 @@ def _write_user_template(name: str, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
-def test_image_run_writes_scheme(image, tmp_path):
+@pytest.mark.parametrize("pass_folder", [False, True], ids=["image", "folder"])
+def test_image_run_writes_scheme(image, tmp_path, pass_folder):
+    folder = tmp_path / "wallpapers"
+    folder.mkdir()
+    wallpaper = shutil.copy(image, folder)
     output = tmp_path / "colors.json"
-    main([str(image), "-q", "-o", str(output)])
+    main([str(folder) if pass_folder else wallpaper, "-q", "-o", str(output)])
     scheme = json.loads(output.read_text(encoding="utf-8"))
-    assert scheme["wallpaper"] == os.path.abspath(image)
+    assert scheme["wallpaper"] == os.path.abspath(wallpaper)
     assert list(scheme["colors"]) == [f"color{i}" for i in range(16)]
     assert not os.path.exists(rendered_dir())
 
 
 @pytest.mark.parametrize(
-    ("exists", "moods"),
-    [(False, "vibrant"), (True, "vibrant,nope")],
-    ids=["missing image", "unknown mood"],
+    ("name", "moods"),
+    [("missing.png", "vibrant"), ("empty", "vibrant"), (None, "vibrant,nope")],
+    ids=["missing image", "empty folder", "unknown mood"],
 )
-def test_bad_input_exits_cleanly(image, tmp_path, capsys, exists, moods):
-    path = image if exists else tmp_path / "missing.png"
+def test_bad_input_exits_cleanly(image, tmp_path, capsys, name, moods):
+    (tmp_path / "empty").mkdir()
+    path = image if name is None else tmp_path / name
     output = tmp_path / "colors.json"
     with pytest.raises(SystemExit) as exit_info:
         main([str(path), "-m", moods, "-o", str(output)])
@@ -78,6 +84,11 @@ def test_second_extraction_uses_cache(image):
     second, second_cached = extract_colors(str(image), n_colors=8, segment=False)
     assert (first_cached, second_cached) == (False, True)
     np.testing.assert_array_equal(first, second)
+
+
+def test_missing_image_is_a_value_error(tmp_path):
+    with pytest.raises(ValueError):
+        generate(str(tmp_path / "missing.png"), Options())
 
 
 @pytest.mark.parametrize(

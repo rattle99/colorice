@@ -45,7 +45,10 @@ def extract_colors(
     image: str, *, n_colors: int, segment: bool
 ) -> tuple[list[np.ndarray], bool]:
     """The image's extracted Oklab colours, and True when they came from the cache."""
-    key = get_cache_key(image, n_colors=n_colors, segment=segment)
+    try:
+        key = get_cache_key(image, n_colors=n_colors, segment=segment)
+    except OSError as e:
+        raise ValueError(f"Cannot read image: {e}") from e
     colors = load_cached(key)
     if colors is not None:
         return colors, True

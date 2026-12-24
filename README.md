@@ -119,19 +119,22 @@ Each run rewrites the rendered files at the same paths, so the lines you added k
 ## One-keybind rice refresh
 
 ```bash
-#!/usr/bin/env bash
-WALLPAPER=$(find ~/Pictures/Wallpapers -type f | shuf -n 1)
-feh --bg-fill "$WALLPAPER"
-colorice "$WALLPAPER" --apply --no-preview -q
-notify-send "Theme refreshed" "$(basename "$WALLPAPER")"
+colorice ~/wallpapers --apply --no-preview -q
 ```
 
-Bind to `Mod+W` in your WM config and one hotkey:
-- Picks a random wallpaper
+Given a folder, colorice picks a random PNG, JPG or WEBP image from it and its sub-folders, never the current wallpaper when there is another. Two lines in the `[hooks]` table of `config.toml` set the wallpaper and send the notification:
+
+```toml
+[hooks]
+wallpaper = "swww img {wallpaper}"    # on X11: "feh --bg-fill {wallpaper}"
+notify    = "notify-send 'Theme refreshed' {wallpaper}"
+```
+
+Bind the command to `Mod+W` in your WM config and one hotkey:
+- Picks a random wallpaper from the folder
 - Generates a fresh scheme
 - Renders every bundled template (kitty, hyprland, neovim, polybar, dunst, cava, ...)
-- Runs the hooks in `config.toml`, which reload the running apps
-- Notifies on done
+- Runs the hooks in `config.toml`: they reload the running apps, set the wallpaper and notify
 
 ## Examples
 
@@ -141,6 +144,9 @@ colorice ~/wallpapers/sunset.jpg
 
 # Generate, select, and render every bundled template
 colorice ~/wallpapers/sunset.jpg --apply
+
+# Pick a random image from a folder, then generate and select as above
+colorice ~/wallpapers
 
 # Quiet mode, pipe JSON to stdout
 colorice ~/wallpapers/ocean.png -q -o -

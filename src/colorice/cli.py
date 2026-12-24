@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 
 from colorice import __version__
 from colorice.paths import default_config_path, default_output_path
+from colorice.picker import pick_image
 
 if TYPE_CHECKING:
     from colorice.config import ColoriceConfig
@@ -33,7 +34,8 @@ def build_parser() -> argparse.ArgumentParser:
         "image",
         nargs="?",
         default=None,
-        help="Path to wallpaper image (PNG, JPG, WEBP)",
+        help="Path to wallpaper image (PNG, JPG, WEBP), or a folder to pick a random "
+        "image from",
     )
     parser.add_argument(
         "-o",
@@ -207,6 +209,29 @@ def _create_starter_config(path: str, quiet: bool) -> None:
         print(f"  Created {path}", file=sys.stderr)
 
 
+def _pick_from_folder(folder: str, scheme_path: str, quiet: bool) -> str:
+    """A random image from folder other than the saved scheme's; exit when there is none."""
+    try:
+        image = pick_image(folder, avoid=_saved_wallpaper(scheme_path))
+    except ValueError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
+    if not quiet:
+        print(f"  Picked {image}", file=sys.stderr)
+    return image
+
+
+def _saved_wallpaper(path: str) -> str | None:
+    """The wallpaper of the scheme saved at path, or None when it cannot be read."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    wallpaper = data.get("wallpaper") if isinstance(data, dict) else None
+    return wallpaper if isinstance(wallpaper, str) else None
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -265,9 +290,12 @@ def main(argv: list[str] | None = None) -> None:
     if args.colors < 3 or args.colors > 16:
         parser.error("--colors must be between 3 and 16")
 
-    # Validate image path
-    if not os.path.isfile(args.image):
-        print(f"Error: Image not found: {args.image}", file=sys.stderr)
+    # Validate image path; a folder stands for a random image in it
+    image = args.image
+    if os.path.isdir(image):
+        image = _pick_from_folder(image, args.output, args.quiet)
+    if not os.path.isfile(image):
+        print(f"Error: Image not found: {image}", file=sys.stderr)
         sys.exit(1)
 
     # Heavy work begins here — bring in the modules that pull numpy/PIL/sklearn.
@@ -282,16 +310,16 @@ def main(argv: list[str] | None = None) -> None:
         segment=args.segment,
     )
     try:
-        generated = generate(args.image, options)
+        generated = generate(image, options)
     except ValueError as e:
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
 
     if not args.quiet:
         if generated.cached:
-            print(f"  Using cached extraction for {args.image}", file=sys.stderr)
+            print(f"  Using cached extraction for {image}", file=sys.stderr)
         else:
-            print(f"  Extracted colors from {args.image}", file=sys.stderr)
+            print(f"  Extracted colors from {image}", file=sys.stderr)
     schemes = generated.schemes
 
     # Select palette
