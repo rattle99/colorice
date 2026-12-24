@@ -15,11 +15,12 @@ from colorice.extraction import (
     extract_dominant_colors_segmented,
     load_and_resize,
 )
+from colorice.pipeline import Options
 
 WIDTH, HEIGHT = 640, 360
-# The command-line defaults.
-N_COLORS = 8
-MIN_CONTRAST = 7.0
+# The built-in run settings.
+N_COLORS = Options().n_colors
+MIN_CONTRAST = Options().min_contrast
 
 RGB = tuple[int, int, int]
 

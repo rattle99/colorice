@@ -3,7 +3,13 @@
 # `colorice <image> --apply` renders every bundled template into
 # ~/.local/share/colorice/rendered/, then runs the hooks at the end of this file.
 # [[templates]] entries render a template to a path of your choice, including
-# templates you wrote yourself.
+# templates you wrote yourself. Paths may start with ~ and use environment
+# variables, written $VAR or ${VAR}.
+
+# [defaults] sets options for every run; a flag on the command line still wins.
+# [defaults]
+# moods = ["vibrant", "muted"]   # the palettes offered, in order (-m)
+# min_contrast = 4.5             # the contrast target (--min-contrast)
 
 # [general]
 # template_dir = "~/.config/colorice/templates"

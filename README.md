@@ -179,6 +179,8 @@ output = "~/.config/kitty/current-theme.conf"     # absolute path where the rend
 
 An entry may also have a `hook`, a shell command run once every file is written; see [Hooks](#hooks).
 
+Paths in `config.toml` (`template_dir`, `input` and `output`) expand `~` and environment variables written `$VAR` or `${VAR}`, so one config can serve machines with different folders; a variable that is not set is an error.
+
 The first time colorice is about to overwrite a file outside its own folders, it keeps the previous version in `~/.local/share/colorice/backups/`.
 
 Run `colorice --apply --dry-run` to see the line that loads each bundled template's rendered file.
@@ -246,6 +248,21 @@ mako     = "pgrep -x mako >/dev/null && makoctl reload >/dev/null 2>&1 || true"
 cava     = "pkill -USR2 -x cava || true"
 ```
 
+### Defaults
+
+The `[defaults]` table of `config.toml` holds options you would otherwise pass on every run:
+
+```toml
+[defaults]
+moods = ["muted", "cool"]   # the palettes offered, in order, as with -m muted,cool
+min_contrast = 4.5          # as with --min-contrast 4.5
+```
+
+- `moods`: a list of mood names (`colorice --list-moods` shows them). With `--no-preview` or `-q` the first one is used.
+- `min_contrast`: the contrast target, a number.
+
+A flag on the command line wins over `[defaults]`, and `[defaults]` wins over the built-in values (`vibrant,muted,warm,cool` and `7.0`). Any other key is an error.
+
 ## How it works
 
 1. **Extract** — KMeans clustering in Oklab color space, with farthest-first selection for perceptual diversity. Optional Felzenszwalb segmentation for region-aware extraction. Results are cached per-image.
@@ -264,7 +281,7 @@ cava     = "pkill -USR2 -x cava || true"
 
 ```
 ~/.config/colorice/
-  config.toml            Hooks and template entries
+  config.toml            Defaults, hooks and template entries
   templates/             Your copies of templates
 
 ~/.local/share/colorice/

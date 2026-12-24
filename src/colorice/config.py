@@ -1,12 +1,55 @@
-"""TOML configuration: template mappings and hooks."""
+"""TOML configuration: run defaults, template mappings and hooks."""
 
 import importlib.resources
 import os
+import re
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from importlib.resources.abc import Traversable
 
 from colorice.paths import default_config_path, default_template_dir
+
+# $NAME or ${NAME}; a $ before anything else is not a variable.
+_VARIABLE_RE = re.compile(r"\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})", re.ASCII)
+
+
+@dataclass(frozen=True)
+class Defaults:
+    """The [defaults] table: run settings a command-line flag overrides.
+
+    Each field is named after its pipeline.Options field; None is not set.
+    """
+
+    moods: tuple[str, ...] | None = None
+    min_contrast: float | None = None
+
+
+def _mood_names(value: object) -> tuple[str, ...] | None:
+    """value as mood names when it is a non-empty list of non-empty strings."""
+    if (
+        isinstance(value, list)
+        and value
+        and all(isinstance(v, str) and v for v in value)
+    ):
+        return tuple(value)
+    return None
+
+
+def _number(value: object) -> float | None:
+    """value as a float when it is an integer or a float (a boolean is not)."""
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        return float(value)
+    return None
+
+
+# Each [defaults] key: what its value must be, and the reader that returns the
+# value, or None when it has the wrong type.
+_DEFAULT_KEYS: dict[str, tuple[str, Callable[[object], object]]] = {
+    "moods": ("a non-empty list of mood names", _mood_names),
+    "min_contrast": ("a number", _number),
+}
+_VALID_DEFAULT_KEYS = f"valid keys: {', '.join(_DEFAULT_KEYS)}"
 
 
 @dataclass
@@ -30,6 +73,7 @@ class ColoriceConfig:
     template_dir: str = ""
     templates: list[TemplateMapping] = field(default_factory=list)
     hooks: dict[str, str] = field(default_factory=dict)
+    defaults: Defaults = field(default_factory=Defaults)
 
     def __post_init__(self) -> None:
         if not self.template_dir:
@@ -50,13 +94,16 @@ def load_starter_config() -> ColoriceConfig:
 def load_config(path: str | None = None) -> ColoriceConfig:
     """Load configuration from TOML file.
 
-    Returns default config (empty template list) if file doesn't exist.
-    Raises ValueError on malformed TOML or a hook that is not a string.
+    Returns default config (empty template list) if no path is given and the
+    default file doesn't exist. Raises ValueError when a given path is not a
+    file, and on malformed TOML, a bad [defaults] table, a hook that is not a
+    string, or a path that uses an environment variable that is not set.
     """
-    config_path = path or default_config_path()
-    config_path = os.path.expanduser(config_path)
+    config_path = os.path.expanduser(path or default_config_path())
 
     if not os.path.isfile(config_path):
+        if path:
+            raise ValueError(f"Config file not found: {config_path}")
         return ColoriceConfig()
 
     with open(config_path, "rb") as f:
@@ -84,17 +131,71 @@ def load_config(path: str | None = None) -> ColoriceConfig:
         templates.append(
             TemplateMapping(
                 name=name,
-                input=os.path.expanduser(t["input"]),
-                output=os.path.expanduser(t["output"]),
+                input=_expand_path(
+                    t["input"], f"'input' of template '{name}' in {config_path}"
+                ),
+                output=_expand_path(
+                    t["output"], f"'output' of template '{name}' in {config_path}"
+                ),
                 hook=hook,
             )
         )
 
     return ColoriceConfig(
-        template_dir=os.path.expanduser(template_dir) if template_dir else "",
+        template_dir=(
+            _expand_path(template_dir, f"'template_dir' in {config_path}")
+            if template_dir
+            else ""
+        ),
         templates=templates,
         hooks=_hooks(data.get("hooks", {}), config_path),
+        defaults=_defaults(data.get("defaults", {}), config_path),
     )
+
+
+def _defaults(table: object, config_path: str) -> Defaults:
+    """The [defaults] table."""
+    if isinstance(table, dict):
+        return Defaults(
+            **{key: _default(key, value, config_path) for key, value in table.items()}
+        )
+    raise ValueError(
+        f"[defaults] in {config_path} must be a table ({_VALID_DEFAULT_KEYS})."
+    )
+
+
+def _default(key: str, value: object, config_path: str) -> object:
+    """One [defaults] value, read; an unknown key or a wrong type is a ValueError."""
+    if key not in _DEFAULT_KEYS:
+        raise ValueError(
+            f"Unknown key '{key}' in [defaults] in {config_path}"
+            f" ({_VALID_DEFAULT_KEYS})."
+        )
+    kind, read = _DEFAULT_KEYS[key]
+    parsed = read(value)
+    if parsed is None:
+        raise ValueError(
+            f"'{key}' in [defaults] in {config_path} must be {kind}"
+            f" ({_VALID_DEFAULT_KEYS})."
+        )
+    return parsed
+
+
+def _expand_path(value: object, what: str) -> str:
+    """A config path with $VAR and ${VAR} filled in from the environment, then ~.
+
+    A path that is not a string, or a variable that is not set, is a ValueError
+    naming what.
+    """
+
+    def variable(match: re.Match[str]) -> str:
+        name = match.group(1) or match.group(2)
+        if name not in os.environ:
+            raise ValueError(f"{what} uses ${name}, which is not set.")
+        return os.environ[name]
+
+    expanded = _VARIABLE_RE.sub(variable, _string(value, what))
+    return os.path.expanduser(expanded)
 
 
 def _hooks(table: object, config_path: str) -> dict[str, str]:

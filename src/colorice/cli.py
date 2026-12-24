@@ -43,25 +43,26 @@ def build_parser() -> argparse.ArgumentParser:
         default=default_output_path(),
         help=f"Output JSON path (default: {default_output_path()})",
     )
+    # Run settings default to None, "not given": config.toml [defaults] and then
+    # pipeline.Options supply the rest.
     parser.add_argument(
         "-m",
         "--moods",
-        default="vibrant,muted,warm,cool",
-        help="Comma-separated mood names (default: vibrant,muted,warm,cool)",
+        help="Comma-separated mood names (default: vibrant,muted,warm,cool, or "
+        "moods under [defaults] in config.toml)",
     )
     parser.add_argument(
         "-c",
         "--colors",
         type=int,
-        default=8,
         help="Number of dominant colors to extract (3-16, default: 8)",
     )
     parser.add_argument(
         "--min-contrast",
         type=float,
-        default=7.0,
         help="Foreground/background contrast ratio target (default: 7.0, "
-        "WCAG AAA). Applied at full value to the foreground (color7/15). "
+        "WCAG AAA, or min_contrast under [defaults] in config.toml). "
+        "Applied at full value to the foreground (color7/15). "
         "Colored slots (color1-6, brights) use min(this, 4.5) — values "
         "above 4.5 don't push colored slots higher because that washes out "
         "chroma; values below 4.5 are honoured.",
@@ -167,13 +168,21 @@ def _load_scheme_from_file(path: str) -> ColorScheme:
     )
 
 
-def _apply_templates(scheme: ColorScheme, args: argparse.Namespace) -> None:
-    """Render the bundled templates and the configured entries with scheme."""
+def _apply_templates(
+    scheme: ColorScheme, config: ColoriceConfig, args: argparse.Namespace
+) -> None:
+    """Render the bundled templates and the configured entries with scheme.
+
+    With no config file, a real apply first writes the starter config to the
+    default path. An existing config file is never changed.
+    """
     from colorice.templates.applicator import apply_all_templates
 
+    if not args.dry_run and _no_config_file(args):
+        _create_starter_config(default_config_path(), args.quiet)
     apply_all_templates(
         scheme,
-        _load_config(args),
+        config,
         dry_run=args.dry_run,
         no_hooks=args.no_hooks,
         quiet=args.quiet,
@@ -183,17 +192,42 @@ def _apply_templates(scheme: ColorScheme, args: argparse.Namespace) -> None:
 def _load_config(args: argparse.Namespace) -> ColoriceConfig:
     """The run's config: --config, else the default file, else the starter config.
 
-    With no --config and nothing at the default path, a real apply first writes
-    the starter config there. An existing config file is never changed.
+    Exits with an error line when the config cannot be used.
     """
     from colorice.config import load_config, load_starter_config
 
-    path = default_config_path()
-    if args.config is not None or os.path.exists(path):
+    try:
+        if _no_config_file(args):
+            return load_starter_config()
         return load_config(args.config)
-    if not args.dry_run:
-        _create_starter_config(path, args.quiet)
-    return load_starter_config()
+    except ValueError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
+
+
+def _no_config_file(args: argparse.Namespace) -> bool:
+    """True when no --config was given and nothing exists at the default path."""
+    return args.config is None and not os.path.exists(default_config_path())
+
+
+def _given_options(args: argparse.Namespace) -> dict[str, object]:
+    """The run settings from the command line, by pipeline.Options field name.
+
+    A value flag that was not given is left out; the switches are always
+    included, since [defaults] has none of them.
+    """
+    moods = (
+        None if args.moods is None else tuple(m.strip() for m in args.moods.split(","))
+    )
+    settings = {
+        "moods": moods,
+        "n_colors": args.colors,
+        "min_contrast": args.min_contrast,
+        "light": args.light,
+        "semantic": args.semantic,
+        "segment": args.segment,
+    }
+    return {name: value for name, value in settings.items() if value is not None}
 
 
 def _create_starter_config(path: str, quiet: bool) -> None:
@@ -267,11 +301,14 @@ def main(argv: list[str] | None = None) -> None:
         install_default_templates(default_template_dir(), quiet=args.quiet, force=force)
         return
 
+    if args.image is None and not (args.apply or args.dry_run):
+        parser.error("image is required unless --apply or --dry-run is used")
+
+    # Read before any work, so a broken config stops the run before extraction.
+    config = _load_config(args)
+
     # Apply-only mode: no image, load existing scheme
     if args.image is None:
-        if not (args.apply or args.dry_run):
-            parser.error("image is required unless --apply or --dry-run is used")
-
         output_path = os.path.expanduser(args.output)
         if not os.path.isfile(output_path):
             print(
@@ -283,11 +320,11 @@ def main(argv: list[str] | None = None) -> None:
         selected = _load_scheme_from_file(output_path)
         if not args.quiet:
             print(f"  Loaded scheme from {output_path}", file=sys.stderr)
-        _apply_templates(selected, args)
+        _apply_templates(selected, config, args)
         return
 
     # Validate color count
-    if args.colors < 3 or args.colors > 16:
+    if args.colors is not None and (args.colors < 3 or args.colors > 16):
         parser.error("--colors must be between 3 and 16")
 
     # Validate image path; a folder stands for a random image in it
@@ -299,16 +336,9 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(1)
 
     # Heavy work begins here — bring in the modules that pull numpy/PIL/sklearn.
-    from colorice.pipeline import Options, generate
+    from colorice.pipeline import generate, resolve_options
 
-    options = Options(
-        moods=tuple(m.strip() for m in args.moods.split(",")),
-        n_colors=args.colors,
-        min_contrast=args.min_contrast,
-        light=args.light,
-        semantic=args.semantic,
-        segment=args.segment,
-    )
+    options = resolve_options(_given_options(args), config.defaults)
     try:
         generated = generate(image, options)
     except ValueError as e:
@@ -352,4 +382,4 @@ def main(argv: list[str] | None = None) -> None:
 
     # Apply templates
     if args.apply or args.dry_run:
-        _apply_templates(selected, args)
+        _apply_templates(selected, config, args)

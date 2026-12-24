@@ -5,11 +5,14 @@ decides how to report them.
 """
 
 import os
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass
+from typing import Any
 
 import numpy as np
 
 from colorice.cache import get_cache_key, load_cached, save_cache
+from colorice.config import Defaults
 from colorice.extraction import (
     extract_dominant_colors,
     extract_dominant_colors_segmented,
@@ -23,7 +26,7 @@ from colorice.scheme import ColorScheme
 
 @dataclass(frozen=True)
 class Options:
-    """The settings of one run; the defaults are the command line's."""
+    """The settings of one run; the field defaults are the built-in values."""
 
     moods: tuple[str, ...] = ("vibrant", "muted", "warm", "cool")
     n_colors: int = 8
@@ -31,6 +34,18 @@ class Options:
     light: bool = False
     semantic: bool = False
     segment: bool = False
+
+
+def resolve_options(given: Mapping[str, Any], defaults: Defaults) -> Options:
+    """The run's Options from the settings given on the command line, by field name.
+
+    A setting given there wins over the config's [defaults], which wins over
+    the built-in value.
+    """
+    configured = {
+        name: value for name, value in asdict(defaults).items() if value is not None
+    }
+    return Options(**(configured | dict(given)))
 
 
 @dataclass(frozen=True)

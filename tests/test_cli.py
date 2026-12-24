@@ -12,7 +12,7 @@ import pytest
 from golden_helpers import write_images
 
 from colorice.cli import main
-from colorice.config import load_starter_config, starter_config
+from colorice.config import Defaults, load_starter_config, starter_config
 from colorice.paths import (
     cache_dir,
     config_dir,
@@ -22,7 +22,7 @@ from colorice.paths import (
     default_template_dir,
     rendered_dir,
 )
-from colorice.pipeline import Options, extract_colors, generate
+from colorice.pipeline import Options, extract_colors, generate, resolve_options
 from colorice.templates.manifest import BUNDLED_TEMPLATES
 
 
@@ -48,6 +48,12 @@ def _write_user_template(name: str, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
+def _write_config(text: str) -> None:
+    path = Path(default_config_path())
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
 @pytest.mark.parametrize("pass_folder", [False, True], ids=["image", "folder"])
 def test_image_run_writes_scheme(image, tmp_path, pass_folder):
     folder = tmp_path / "wallpapers"
@@ -62,21 +68,77 @@ def test_image_run_writes_scheme(image, tmp_path, pass_folder):
 
 
 @pytest.mark.parametrize(
-    ("name", "moods"),
-    [("missing.png", "vibrant"), ("empty", "vibrant"), (None, "vibrant,nope")],
-    ids=["missing image", "empty folder", "unknown mood"],
+    ("name", "flags", "config"),
+    [
+        ("missing.png", [], None),
+        ("empty", [], None),
+        (None, ["-m", "vibrant,nope"], None),
+        (None, [], "[defaults]\ncolors = 6\n"),
+        (None, ["--config", "missing.toml"], None),
+    ],
+    ids=[
+        "missing image",
+        "empty folder",
+        "unknown mood",
+        "unknown defaults key",
+        "missing --config",
+    ],
 )
-def test_bad_input_exits_cleanly(image, tmp_path, capsys, name, moods):
+def test_bad_input_exits_cleanly(
+    image, tmp_path, monkeypatch, capsys, name, flags, config
+):
     (tmp_path / "empty").mkdir()
+    if config is not None:
+        _write_config(config)
+    # A relative --config is looked up in tmp_path.
+    monkeypatch.chdir(tmp_path)
     path = image if name is None else tmp_path / name
     output = tmp_path / "colors.json"
     with pytest.raises(SystemExit) as exit_info:
-        main([str(path), "-m", moods, "-o", str(output)])
+        main([str(path), *flags, "-o", str(output)])
     assert exit_info.value.code == 1
     assert capsys.readouterr().err.startswith("Error:")
     assert not output.exists()
-    # The mood is checked before extraction, so nothing was cached either.
+    # Moods and config are checked before extraction, so nothing was cached either.
     assert not os.path.exists(cache_dir())
+
+
+@pytest.mark.parametrize(
+    ("flags", "mood"),
+    [([], "cool"), (["-m", "warm,vibrant"], "warm")],
+    ids=["config", "flag"],
+)
+def test_defaults_moods_unless_flag_given(image, tmp_path, flags, mood):
+    _write_config('[defaults]\nmoods = ["cool", "muted"]\n')
+    output = tmp_path / "colors.json"
+    main([str(image), "-q", "-o", str(output), *flags])
+    assert json.loads(output.read_text(encoding="utf-8"))["mood"] == mood
+
+
+_CONFIGURED = Defaults(moods=("cool",), min_contrast=4.5)
+
+
+@pytest.mark.parametrize(
+    ("given", "defaults", "expected"),
+    [
+        ({}, Defaults(), Options()),
+        ({}, _CONFIGURED, Options(moods=("cool",), min_contrast=4.5)),
+        ({"moods": ("warm",)}, _CONFIGURED, Options(moods=("warm",), min_contrast=4.5)),
+        (
+            {"min_contrast": 3.0},
+            _CONFIGURED,
+            Options(moods=("cool",), min_contrast=3.0),
+        ),
+    ],
+    ids=[
+        "built-in",
+        "config",
+        "moods flag over config",
+        "min_contrast flag over config",
+    ],
+)
+def test_resolve_options(given, defaults, expected):
+    assert resolve_options(given, defaults) == expected
 
 
 def test_second_extraction_uses_cache(image):
@@ -212,18 +274,15 @@ def test_entry_with_bundled_input(
 ):
     output = tmp_path / "dunstrc"
     output.write_text("old\n", encoding="utf-8")
-    config = Path(default_config_path())
-    config.parent.mkdir(parents=True)
     # json.dumps writes a valid TOML basic string.
-    config.write_text(
+    _write_config(
         "[[templates]]\n"
         'name = "dunst"\n'
         'input = "dunst.conf"\n'
         f"output = {json.dumps(str(output))}\n"
         'hook = "echo entry"\n'
         "[hooks]\n"
-        'after = "echo {wallpaper}"\n',
-        encoding="utf-8",
+        'after = "echo {wallpaper}"\n'
     )
     main(flags)
     out, err = capsys.readouterr()
