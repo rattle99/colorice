@@ -22,16 +22,17 @@ from PIL import Image
 from colorice.contrast import contrast_ratio
 from colorice.moods import MoodRegistry
 from colorice.oklab import oklab_to_hex
+from colorice.pipeline import build_palette
 
 REPO = Path(__file__).resolve().parent.parent
-# The image generator and the pipeline live with the tests, shared rather than copied.
+# The image generator and extraction methods live with the tests, shared rather
+# than copied.
 sys.path.insert(0, str(REPO / "tests"))
 from golden_helpers import (
     ASSIGNMENTS,
     METHODS,
     MIN_CONTRAST,
     MODES,
-    make_palette,
     write_images,
 )
 
@@ -136,7 +137,15 @@ def build_entry(name: str, path: Path, method: str, semantic: bool) -> Entry:
         Palette(
             mood,
             mode,
-            _palette_swatches(make_palette(extracted, mood, light, semantic)),
+            _palette_swatches(
+                build_palette(
+                    extracted,
+                    MoodRegistry.get(mood),
+                    min_contrast=MIN_CONTRAST,
+                    light=light,
+                    semantic=semantic,
+                )
+            ),
         )
         for mood in MoodRegistry.list_names()
         for mode, light in MODES.items()

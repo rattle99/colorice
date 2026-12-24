@@ -14,14 +14,15 @@ from golden_helpers import (
     ASSIGNMENTS,
     IMAGES,
     METHODS,
+    MIN_CONTRAST,
     MODES,
-    make_palette,
     write_images,
 )
 
 from colorice.extraction import load_and_resize
 from colorice.moods import MoodRegistry
 from colorice.oklab import srgb_to_oklab
+from colorice.pipeline import build_palette
 
 SNAPSHOT = Path(__file__).parent / "golden" / "palettes.json"
 MOODS = MoodRegistry.list_names()
@@ -89,7 +90,13 @@ def _palette(
     stored: list[list[float]], mood: str, mode: str, assignment: str
 ) -> list[str]:
     extracted = [np.array(c) for c in stored]
-    return make_palette(extracted, mood, MODES[mode], ASSIGNMENTS[assignment])
+    return build_palette(
+        extracted,
+        MoodRegistry.get(mood),
+        min_contrast=MIN_CONTRAST,
+        light=MODES[mode],
+        semantic=ASSIGNMENTS[assignment],
+    )
 
 
 def _build_snapshot(image_paths: dict[str, Path]) -> dict[str, dict[str, list]]:

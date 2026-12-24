@@ -1,8 +1,8 @@
 """CLI interface for colorice.
 
-Heavy modules (numpy, PIL, scikit-image, scikit-learn via extraction/palette/
-moods/scheme/display/cache) are imported lazily inside the functions that
-need them. Cheap top-level imports keep `--version`, `--list-moods`, and
+Heavy modules (numpy, PIL, scikit-image, scikit-learn via pipeline/palette/
+moods/scheme/display) are imported lazily inside the functions that need
+them. Cheap top-level imports keep `--version`, `--list-moods`, and
 `--init` near-instant. This is a recognised CLI pattern (pip, click, jupyter
 all do the same) and Python's sys.modules cache means the per-call cost is
 negligible after the first import.
@@ -189,9 +189,9 @@ def _apply_templates(scheme: ColorScheme, args: argparse.Namespace) -> None:
     )
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     parser = build_parser()
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     # List moods and exit
     if args.list_moods:
@@ -253,70 +253,28 @@ def main() -> None:
         sys.exit(1)
 
     # Heavy work begins here — bring in the modules that pull numpy/PIL/sklearn.
-    from colorice.cache import get_cache_key, load_cached, save_cache
-    from colorice.extraction import (
-        extract_dominant_colors,
-        extract_dominant_colors_segmented,
-        fill_color_gaps,
-        load_and_resize,
-    )
-    from colorice.moods import MoodRegistry
-    from colorice.palette import assign_ansi_roles
-    from colorice.scheme import ColorScheme
+    from colorice.pipeline import Options, generate
 
-    # Parse moods
-    mood_names = [m.strip() for m in args.moods.split(",")]
-
-    # Extract colors (with caching)
-    cache_key = get_cache_key(
-        args.image,
+    options = Options(
+        moods=tuple(m.strip() for m in args.moods.split(",")),
         n_colors=args.colors,
+        min_contrast=args.min_contrast,
+        light=args.light,
+        semantic=args.semantic,
         segment=args.segment,
     )
-    dominant = load_cached(cache_key)
+    try:
+        generated = generate(args.image, options)
+    except ValueError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
 
-    if dominant is not None:
-        if not args.quiet:
+    if not args.quiet:
+        if generated.cached:
             print(f"  Using cached extraction for {args.image}", file=sys.stderr)
-    else:
-        if not args.quiet:
-            print(f"  Extracting colors from {args.image}...", file=sys.stderr)
-
-        try:
-            if args.segment:
-                dominant = extract_dominant_colors_segmented(
-                    args.image, n_colors=args.colors
-                )
-            else:
-                pixels = load_and_resize(args.image)
-                dominant = extract_dominant_colors(pixels, n_colors=args.colors)
-        except ValueError as e:
-            print(f"Error: {e}", file=sys.stderr)
-            sys.exit(1)
-
-        save_cache(cache_key, dominant)
-
-    # Only fill hue gaps in semantic mode
-    if args.semantic:
-        dominant = fill_color_gaps(dominant)
-
-    # Generate palettes for each mood
-    schemes = []
-    for mood_name in mood_names:
-        mood = MoodRegistry.get(mood_name)
-        transformed = mood.transform(dominant)
-        ansi_colors = assign_ansi_roles(
-            transformed,
-            min_contrast=args.min_contrast,
-            light=args.light,
-            semantic=args.semantic,
-        )
-        scheme = ColorScheme(
-            wallpaper=os.path.abspath(args.image),
-            mood=mood_name,
-            colors=ansi_colors,
-        )
-        schemes.append(scheme)
+        else:
+            print(f"  Extracted colors from {args.image}", file=sys.stderr)
+    schemes = generated.schemes
 
     # Select palette
     if args.no_preview or args.quiet:
