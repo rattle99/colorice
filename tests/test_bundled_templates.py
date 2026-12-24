@@ -2,7 +2,9 @@
 
 Every template renders all of its placeholders. The Hyprland and Waybar colour
 files bind each scheme name to its own colour, in a form the program reads. The
-bundled config names only templates that exist, and none of its entries is active.
+colours-only dunst, cava and picom files set nothing but colours, quoted the way
+each program needs. The bundled config names only templates that exist, and none
+of its entries is active.
 """
 
 import importlib.resources
@@ -70,6 +72,46 @@ def test_color_file_binds_each_name_to_its_color(
     )
     text = _render_bundled(sample_scheme, name)
     assert sorted(re.findall(entry_re, text, re.MULTILINE)) == expected
+
+
+_DOUBLE_QUOTED_COLOR = r'"#[0-9a-f]{6}"'
+_SINGLE_QUOTED_COLOR = r"'#[0-9a-f]{6}'"
+_CAVA_COLOR_KEYS = ("background", "foreground") + tuple(
+    f"gradient_color_{i}" for i in range(1, 9)
+)
+
+
+# allowed maps each key the file may set to a pattern for its value. A colour is
+# quoted because # starts a comment in dunst and picom; cava wants single quotes.
+@pytest.mark.parametrize(
+    ("name", "allowed"),
+    [
+        (
+            "dunst-colors.conf",
+            dict.fromkeys(
+                ("frame_color", "background", "foreground"), _DOUBLE_QUOTED_COLOR
+            ),
+        ),
+        (
+            "cava-theme",
+            dict.fromkeys(_CAVA_COLOR_KEYS, _SINGLE_QUOTED_COLOR) | {"gradient": "1"},
+        ),
+        ("picom-colors.conf", {"shadow-color": _DOUBLE_QUOTED_COLOR + ";"}),
+    ],
+    ids=["dunst-colors.conf", "cava-theme", "picom-colors.conf"],
+)
+def test_colors_only_file_sets_only_colors(sample_scheme, name, allowed):
+    lines = _render_bundled(sample_scheme, name).splitlines()
+    settings = [
+        line.partition("=")
+        for line in map(str.strip, lines)
+        if line and not line.startswith(("#", "["))
+    ]
+    assert settings
+    for key, _, value in settings:
+        key, value = key.strip(), value.strip()
+        assert key in allowed, f"{name} sets {key!r}"
+        assert re.fullmatch(allowed[key], value), f"{name}: {key} = {value}"
 
 
 def test_hyprland_lua_returns_one_table(sample_scheme):

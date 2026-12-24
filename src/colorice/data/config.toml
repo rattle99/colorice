@@ -71,6 +71,13 @@
 # ── Compositors ──────────────────────────────────────────────────────────────
 
 # [[templates]]
+# name = "picom-colors"
+# input = "picom-colors.conf"
+# output = "~/.config/picom/colorice-colors.conf"
+# hook = "pkill -USR1 -x picom || true"
+
+# Rewrites the whole picom config; for picom older than 9.
+# [[templates]]
 # name = "picom"
 # input = "picom.conf"
 # output = "~/.config/picom.conf"
@@ -78,6 +85,13 @@
 
 # ── Notifications ─────────────────────────────────────────────────────────────
 
+# [[templates]]
+# name = "dunst-colors"
+# input = "dunst-colors.conf"
+# output = "~/.config/dunst/dunstrc.d/99-colorice.conf"
+# hook = "systemctl --user restart dunst"
+
+# Rewrites the whole dunst config; for dunst older than 1.8.0.
 # [[templates]]
 # name = "dunst"
 # input = "dunst.conf"
@@ -118,6 +132,13 @@
 
 # ── Audio visualizers ─────────────────────────────────────────────────────────
 
+# [[templates]]
+# name = "cava-theme"
+# input = "cava-theme"
+# output = "~/.config/cava/themes/colorice"
+# hook = "pgrep cava >/dev/null && pkill -USR2 cava || true"
+
+# Rewrites the whole cava config; for cava older than 0.10.6.
 # [[templates]]
 # name = "cava"
 # input = "cava.conf"

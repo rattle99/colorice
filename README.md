@@ -10,7 +10,7 @@
 - **WCAG contrast enforcement**: aims for 7:1 on text and 4.5:1 on colors against the background, adjustable with `--min-contrast`
 - **Pywal-style templates**: the same `{color0}` placeholders, with a few differences listed under [Template system](#template-system)
 - **Oklab manipulation filters**: derive shades inside templates with `{color4.lighten_20}`, `.darken_15`, `.saturate_10`
-- **23 bundled templates**, several with live-reload hooks (kitty, alacritty, hyprland, sway, i3, polybar, waybar, dunst, mako, rofi, swaylock, zellij, neovim, vim, cava, ...)
+- **26 bundled templates**, several with live-reload hooks (kitty, alacritty, hyprland, sway, i3, polybar, waybar, dunst, mako, rofi, swaylock, zellij, neovim, vim, cava, ...)
 
 ### 📸 In Action
 <p align="center">
@@ -92,7 +92,7 @@ Run `colorice --help` for the full flag list.
 colorice --init
 ```
 
-Drops 23 templates into `~/.config/colorice/templates/` and a starter `config.toml` into `~/.config/colorice/`.
+Drops 26 templates into `~/.config/colorice/templates/` and a starter `config.toml` into `~/.config/colorice/`.
 
 **2. Pick which tools to theme**
 
@@ -103,7 +103,7 @@ Open `~/.config/colorice/config.toml` — every entry ships **commented out** so
 Each template's header (e.g. `~/.config/colorice/templates/kitty.conf`) describes how to integrate that tool. The pattern depends on the app:
 
 - Most apps load colorice's output via an `include`, `source`, `import`, `require`, or `colorscheme`/`theme` directive in their own config (kitty, alacritty, hyprland, i3, sway, polybar, waybar, neovim, vim, zellij, ...).
-- A few apps without an include mechanism have their full config rewritten by colorice directly (dunst, cava). Nothing to wire — just enable the template.
+- dunst (1.8.0 or later), cava (0.10.6 or later) and picom (9 or later) can load a colors-only file (`dunst-colors.conf`, `cava-theme`, `picom-colors.conf`). For older versions the whole-config templates `dunst.conf`, `cava.conf` and `picom.conf` remain, and with those colorice rewrites the program's full config.
 
 **4. Generate and apply**
 
