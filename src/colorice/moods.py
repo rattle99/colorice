@@ -1,6 +1,7 @@
 """Pluggable mood system for palette variants."""
 
 from abc import ABC, abstractmethod
+from typing import ClassVar
 
 import numpy as np
 
@@ -21,7 +22,7 @@ class BaseMood(ABC):
 class MoodRegistry:
     """Registry for mood classes."""
 
-    _moods: dict[str, type[BaseMood]] = {}
+    _moods: ClassVar[dict[str, type[BaseMood]]] = {}
 
     @classmethod
     def register(cls, mood_cls: type[BaseMood]) -> type[BaseMood]:

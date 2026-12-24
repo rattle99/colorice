@@ -69,6 +69,7 @@ def apply_all_templates(
             try:
                 result = subprocess.run(
                     mapping.hook,
+                    check=False,
                     shell=True,
                     timeout=10,
                     capture_output=True,
