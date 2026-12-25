@@ -110,6 +110,8 @@ xrdb   xrdb -merge ~/.local/share/colorice/rendered/xresources
 
 Each run rewrites the rendered files at the same paths, so the lines you added keep working. The starter hooks then reload kitty, Hyprland, i3, sway, waybar, polybar, picom, dunst, mako and cava when they are running, so those apps pick up the new colours. `colorice --apply` re-applies the saved scheme without extracting again.
 
+To keep a scheme you like, copy `~/.local/share/colorice/colors.json` somewhere else; `colorice --scheme <copy> --apply` makes it the saved scheme again and applies it. A pywal `colors.json` loads too, with background, foreground and cursor taken from its 16 colours.
+
 ### Customizing
 
 `colorice --init` copies the bundled templates into `~/.config/colorice/templates/` and a starter `config.toml` into `~/.config/colorice/`, for editing. A copy in `~/.config/colorice/templates/` is rendered instead of the bundled template; delete it to go back to the bundled one. `[[templates]]` entries in `config.toml` render a template to a path of your choice, see [Template system](#template-system).
@@ -159,6 +161,9 @@ colorice wallpaper.jpg --segment --apply
 
 # Re-apply existing scheme to templates (no image needed)
 colorice --apply
+
+# Bring back a scheme you kept (a copy of colors.json, or a pywal one) and apply it
+colorice --scheme ~/schemes/sunset.json --apply
 
 # Preview template output without writing
 colorice wallpaper.jpg --dry-run --apply

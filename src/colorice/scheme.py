@@ -1,9 +1,14 @@
 """ColorScheme dataclass and JSON serialization."""
 
+from __future__ import annotations
+
 import json
+import re
 from dataclasses import dataclass
 
 from colorice.output import WriteResult, write_text
+
+_HEX_COLOR_RE = re.compile(r"#[0-9a-fA-F]{6}")
 
 
 @dataclass
@@ -55,3 +60,56 @@ class ColorScheme:
             sys.stdout.write("\n")
             return None
         return write_text(path, json.dumps(data, indent=2) + "\n")
+
+    @classmethod
+    def load(cls, path: str) -> ColorScheme:
+        """The scheme in a file that write() saved, or in a pywal colors.json.
+
+        Raises ValueError naming the file when it cannot be read or is not a
+        scheme. Only the wallpaper, the mood and the 16 colors are kept: the
+        special colors always follow from the 16, whatever the file says.
+        """
+        data = _read_json(path)
+        if isinstance(data, dict):
+            wallpaper = data.get("wallpaper")
+            mood = data.get("mood")
+            return cls(
+                wallpaper=wallpaper if isinstance(wallpaper, str) else "",
+                mood=mood if isinstance(mood, str) else "unknown",
+                colors=_sixteen_colors(data.get("colors"), path),
+            )
+        raise ValueError(f"{path} does not hold a JSON object.")
+
+
+def _read_json(path: str) -> object:
+    """The JSON value in the UTF-8 file at path; ValueError naming the file otherwise."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError as e:
+        raise ValueError(f"Cannot read {path}: {e.strerror}") from e
+    except UnicodeDecodeError as e:
+        raise ValueError(f"{path} is not UTF-8 text: {e}") from e
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as e:
+        raise ValueError(f"Malformed JSON in {path}: {e}") from e
+
+
+def _sixteen_colors(colors: object, path: str) -> list[str]:
+    """color0 to color15 of a scheme's colors object."""
+    if isinstance(colors, dict):
+        return [_color(colors, f"color{i}", path) for i in range(16)]
+    raise ValueError(f"No 'colors' object in {path}.")
+
+
+def _color(colors: dict, key: str, path: str) -> str:
+    """colors[key] when it is a '#rrggbb' string; otherwise a ValueError naming key."""
+    if key not in colors:
+        raise ValueError(
+            f"Missing '{key}' in {path}. Expected 16 colors (color0-color15)."
+        )
+    value = colors[key]
+    if isinstance(value, str) and _HEX_COLOR_RE.fullmatch(value):
+        return value
+    raise ValueError(f"'{key}' in {path} is {json.dumps(value)}, not a #rrggbb color.")

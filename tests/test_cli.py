@@ -23,6 +23,7 @@ from colorice.paths import (
     rendered_dir,
 )
 from colorice.pipeline import Options, extract_colors, generate, resolve_options
+from colorice.scheme import ColorScheme
 from colorice.templates.manifest import BUNDLED_TEMPLATES
 
 
@@ -101,6 +102,45 @@ def test_bad_input_exits_cleanly(
     assert not output.exists()
     # Moods and config are checked before extraction, so nothing was cached either.
     assert not os.path.exists(cache_dir())
+
+
+@pytest.mark.parametrize("option", ["-o", "--scheme"], ids=["saved", "scheme file"])
+def test_bad_scheme_file_exits_cleanly(sample_scheme, tmp_path, capsys, option):
+    data = sample_scheme.to_json()
+    data["colors"]["color3"] = 123
+    path = tmp_path / "colors.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(SystemExit) as exit_info:
+        main([option, str(path), "--apply", "--no-hooks"])
+    assert exit_info.value.code == 1
+    assert capsys.readouterr().err.startswith("Error:")
+    assert _contents(data_dir()) == []
+
+
+def test_scheme_file_with_image_is_a_usage_error():
+    with pytest.raises(SystemExit) as exit_info:
+        main(["example.jpg", "--scheme", "liked.json"])
+    assert exit_info.value.code == 2
+
+
+@pytest.mark.parametrize(
+    ("flags", "data_contents"),
+    [
+        ([], ["colors.json"]),
+        (["--apply", "--no-hooks"], ["colors.json", "rendered"]),
+        (["--dry-run"], []),
+    ],
+    ids=["alone", "apply", "dry run"],
+)
+def test_scheme_file_is_saved_then_applied(
+    sample_scheme, tmp_path, flags, data_contents
+):
+    liked = tmp_path / "liked.json"
+    liked.write_text(json.dumps(sample_scheme.to_json()), encoding="utf-8")
+    main(["--scheme", str(liked), *flags])
+    assert _contents(data_dir()) == data_contents
+    if data_contents:
+        assert ColorScheme.load(default_output_path()) == sample_scheme
 
 
 @pytest.mark.parametrize(

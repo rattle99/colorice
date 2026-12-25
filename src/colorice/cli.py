@@ -11,7 +11,6 @@ negligible after the first import.
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import sys
 from typing import TYPE_CHECKING
@@ -42,6 +41,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--output",
         default=default_output_path(),
         help=f"Output JSON path (default: {default_output_path()})",
+    )
+    parser.add_argument(
+        "--scheme",
+        metavar="FILE",
+        help="Use the scheme in FILE, such as a copy of colors.json or a pywal "
+        "colors.json, instead of an image",
     )
     # Run settings default to None, "not given": config.toml [defaults] and then
     # pipeline.Options supply the rest.
@@ -138,34 +143,34 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _load_scheme_from_file(path: str) -> ColorScheme:
-    """Load a ColorScheme from an existing JSON file."""
+def _load_scheme(path: str) -> ColorScheme:
+    """The scheme in the file at path; exits with an error line when it does not load."""
     from colorice.scheme import ColorScheme
 
-    with open(path, encoding="utf-8") as f:
-        try:
-            data = json.load(f)
-        except json.JSONDecodeError as e:
-            print(f"Error: Malformed JSON in {path}: {e}", file=sys.stderr)
-            sys.exit(1)
+    try:
+        return ColorScheme.load(path)
+    except ValueError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
 
-    colors_data = data.get("colors", {})
-    colors = []
-    for i in range(16):
-        key = f"color{i}"
-        if key not in colors_data:
-            print(
-                f"Error: Missing '{key}' in {path}. Expected 16 colors (color0-color15).",
-                file=sys.stderr,
-            )
-            sys.exit(1)
-        colors.append(colors_data[key])
 
-    return ColorScheme(
-        wallpaper=data.get("wallpaper", ""),
-        mood=data.get("mood", "unknown"),
-        colors=colors,
-    )
+def _save_and_apply(
+    scheme: ColorScheme, config: ColoriceConfig, args: argparse.Namespace
+) -> None:
+    """Save scheme at the -o path unless --dry-run; render it with --apply or --dry-run."""
+    if not args.dry_run:
+        result = scheme.write(args.output)
+
+        if not args.quiet:
+            print(f"\n  Scheme written to {args.output}", file=sys.stderr)
+            if result is not None and result.backup is not None:
+                print(
+                    f"  Kept the previous {args.output} as {result.backup}",
+                    file=sys.stderr,
+                )
+
+    if args.apply or args.dry_run:
+        _apply_templates(scheme, config, args)
 
 
 def _apply_templates(
@@ -256,14 +261,13 @@ def _pick_from_folder(folder: str, scheme_path: str, quiet: bool) -> str:
 
 
 def _saved_wallpaper(path: str) -> str | None:
-    """The wallpaper of the scheme saved at path, or None when it cannot be read."""
+    """The wallpaper of the scheme saved at path, or None when it does not load."""
+    from colorice.scheme import ColorScheme
+
     try:
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, ValueError):
+        return ColorScheme.load(path).wallpaper or None
+    except ValueError:
         return None
-    wallpaper = data.get("wallpaper") if isinstance(data, dict) else None
-    return wallpaper if isinstance(wallpaper, str) else None
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -301,11 +305,18 @@ def main(argv: list[str] | None = None) -> None:
         install_default_templates(default_template_dir(), quiet=args.quiet, force=force)
         return
 
-    if args.image is None and not (args.apply or args.dry_run):
-        parser.error("image is required unless --apply or --dry-run is used")
+    if args.image is not None and args.scheme is not None:
+        parser.error("use either an image or --scheme, not both")
+    if args.image is None and args.scheme is None and not (args.apply or args.dry_run):
+        parser.error("image is required unless --scheme, --apply or --dry-run is used")
 
     # Read before any work, so a broken config stops the run before extraction.
     config = _load_config(args)
+
+    # The scheme in the file stands in for a generated one: no preview, no selection.
+    if args.scheme is not None:
+        _save_and_apply(_load_scheme(args.scheme), config, args)
+        return
 
     # Apply-only mode: no image, load existing scheme
     if args.image is None:
@@ -317,7 +328,7 @@ def main(argv: list[str] | None = None) -> None:
             )
             sys.exit(1)
 
-        selected = _load_scheme_from_file(output_path)
+        selected = _load_scheme(output_path)
         if not args.quiet:
             print(f"  Loaded scheme from {output_path}", file=sys.stderr)
         _apply_templates(selected, config, args)
@@ -368,18 +379,4 @@ def main(argv: list[str] | None = None) -> None:
         for w in warnings:
             print(w, file=sys.stderr)
 
-    # Write output (skip if --dry-run)
-    if not args.dry_run:
-        result = selected.write(args.output)
-
-        if not args.quiet:
-            print(f"\n  Scheme written to {args.output}", file=sys.stderr)
-            if result is not None and result.backup is not None:
-                print(
-                    f"  Kept the previous {args.output} as {result.backup}",
-                    file=sys.stderr,
-                )
-
-    # Apply templates
-    if args.apply or args.dry_run:
-        _apply_templates(selected, config, args)
+    _save_and_apply(selected, config, args)
