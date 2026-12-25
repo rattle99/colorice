@@ -10,11 +10,11 @@ so hooks written before placeholders existed run unchanged.
 import re
 import shlex
 import subprocess
-import sys
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from colorice.config import TemplateMapping
+from colorice.messages import warn
 from colorice.scheme import ColorScheme
 from colorice.templates.variables import build_variables
 
@@ -73,13 +73,13 @@ def execute(name: str, command: str, quiet: bool) -> None:
             errors="replace",
         )
     except subprocess.TimeoutExpired:
-        _warn(f"hook {name} timed out after {TIMEOUT} seconds")
+        warn(f"hook {name} timed out after {TIMEOUT} seconds")
         return
     except OSError as e:
-        _warn(f"hook {name} could not run: {e}")
+        warn(f"hook {name} could not run: {e}")
         return
     if result.returncode != 0 and not quiet:
-        _warn(f"hook {name} failed: {result.stderr.strip()}")
+        warn(f"hook {name} failed: {result.stderr.strip()}")
 
 
 def run(
@@ -100,13 +100,9 @@ def run(
         try:
             command = substitute(hook.command, scheme, user_variables)
         except ValueError as e:
-            _warn(f"hook {hook.name} skipped: {e}")
+            warn(f"hook {hook.name} skipped: {e}")
             continue
         if not dry_run:
             execute(hook.name, command, quiet)
         elif not quiet:
             print(f"  [dry-run] hook {hook.name}: {command}")
-
-
-def _warn(message: str) -> None:
-    print(f"  Warning: {message}", file=sys.stderr)

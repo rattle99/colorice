@@ -8,8 +8,6 @@ file this run created, it prints the line that loads the file; a dry run prints
 every app's line.
 """
 
-import functools
-import importlib.resources
 import os
 import shutil
 import sys
@@ -20,10 +18,15 @@ from pathlib import Path
 
 from colorice import hooks
 from colorice.config import ColoriceConfig, TemplateMapping
+from colorice.messages import kept_backup, status, warn
 from colorice.output import WriteResult, write_text
 from colorice.paths import rendered_dir
 from colorice.scheme import ColorScheme
-from colorice.templates.manifest import BUNDLED_TEMPLATES, BundledTemplate
+from colorice.templates.manifest import (
+    BUNDLED_TEMPLATES,
+    BundledTemplate,
+    packaged_templates,
+)
 from colorice.templates.pywal_compat import render
 
 
@@ -44,20 +47,14 @@ def find_template(name: str, template_dir: str) -> TemplateSource | None:
     path = os.path.join(template_dir, name)
     if os.path.isfile(path):
         return TemplateSource(Path(path), user_copy=True)
-    packaged = _packaged_templates().get(name)
+    packaged = packaged_templates().get(name)
     return None if packaged is None else TemplateSource(packaged, user_copy=False)
-
-
-@functools.cache
-def _packaged_templates() -> dict[str, Traversable]:
-    """The packaged templates by file name."""
-    root = importlib.resources.files("colorice.data.templates")
-    return {entry.name: entry for entry in root.iterdir() if entry.is_file()}
 
 
 def apply_all_templates(
     scheme: ColorScheme,
     config: ColoriceConfig,
+    *,
     dry_run: bool = False,
     no_hooks: bool = False,
     quiet: bool = False,
@@ -115,7 +112,7 @@ def _render_bundled(
             if result.created:
                 created.append(row)
     if not dry_run:
-        _status(f"Rendered {len(written)} templates to {root}", quiet)
+        status(f"Rendered {len(written)} templates to {root}", quiet)
         if not quiet:
             _print_load_lines(_load_lines(_installed(created), root))
     return written
@@ -136,9 +133,9 @@ def _installed(rows: Iterable[BundledTemplate]) -> list[BundledTemplate]:
 
 
 def _load_lines(rows: Sequence[BundledTemplate], root: str) -> list[str]:
-    """Each row's program and line, the programs padded to one column."""
-    width = max((len(row.program or "") for row in rows), default=0)
-    return [f"{row.program or '':<{width}}  {row.load_line(root)}" for row in rows]
+    """Each installed row's program and line, the programs padded to one column."""
+    width = max((len(row.program) for row in rows), default=0)
+    return [f"{row.program:<{width}}  {row.load_line(root)}" for row in rows]
 
 
 def _print_load_lines(lines: Sequence[str]) -> None:
@@ -173,7 +170,7 @@ def _apply_entries(
         elif _write(mapping, text, quiet) is None:
             continue
         else:
-            _status(f"Applied {mapping.name} -> {mapping.output}", quiet)
+            status(f"Applied {mapping.name} -> {mapping.output}", quiet)
         done.append(mapping)
     return done
 
@@ -190,12 +187,12 @@ def _render(
     source = find_template(mapping.input, config.template_dir)
     if source is None:
         path = os.path.join(config.template_dir, mapping.input)
-        _warn(f"template not found: {path} ({mapping.name})")
+        warn(f"template not found: {path} ({mapping.name})")
         return None
     try:
         text = render(scheme, source.file.read_text(encoding="utf-8"), config.variables)
     except (OSError, ValueError) as e:
-        _warn(f"failed to render {mapping.name}: {e}")
+        warn(f"failed to render {mapping.name}: {e}")
         return None
     return text, source.user_copy
 
@@ -205,17 +202,8 @@ def _write(mapping: TemplateMapping, text: str, quiet: bool) -> WriteResult | No
     try:
         result = write_text(mapping.output, text)
     except (OSError, ValueError) as e:
-        _warn(f"failed to write {mapping.name}: {e}")
+        warn(f"failed to write {mapping.name}: {e}")
         return None
     if result.backup is not None:
-        _status(f"Kept the previous {mapping.output} as {result.backup}", quiet)
+        kept_backup(mapping.output, result.backup, quiet)
     return result
-
-
-def _status(message: str, quiet: bool) -> None:
-    if not quiet:
-        print(f"  {message}", file=sys.stderr)
-
-
-def _warn(message: str) -> None:
-    print(f"  Warning: {message}", file=sys.stderr)

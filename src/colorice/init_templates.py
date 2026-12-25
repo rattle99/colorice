@@ -1,6 +1,7 @@
 """Copy bundled default templates and config to the user's directories.
 
-Files are never overwritten — user edits are always preserved.
+An existing file is kept, so user edits are preserved, unless force replaces it
+with the bundled version.
 """
 
 import importlib.resources
@@ -9,15 +10,14 @@ import shutil
 from importlib.resources.abc import Traversable
 
 from colorice.config import starter_config
-from colorice.paths import default_config_path
+from colorice.templates.manifest import packaged_templates
 
 
-def install_default_config(quiet: bool = False, force: bool = False) -> bool:
-    """Copy bundled config.toml if one doesn't exist (or force-overwrite).
+def install_default_config(dest: str, quiet: bool = False, force: bool = False) -> bool:
+    """Copy bundled config.toml to dest if no file is there (or force-overwrite).
 
     Returns True if installed, False if skipped.
     """
-    dest = default_config_path()
     if os.path.isfile(dest) and not force:
         if not quiet:
             print(f"  Config already exists: {dest}")
@@ -41,20 +41,18 @@ def install_default_config(quiet: bool = False, force: bool = False) -> bool:
 
 def install_default_templates(
     template_dir: str, quiet: bool = False, force: bool = False
-) -> list[str]:
+) -> None:
     """Copy bundled templates to template_dir, skipping existing files unless force.
 
-    Returns list of newly installed/overwritten template names.
+    Unless quiet, reports which templates were copied and which were kept.
     """
     os.makedirs(template_dir, exist_ok=True)
 
     installed = []
     changed = []
     unchanged = []
-    data_pkg = importlib.resources.files("colorice.data.templates")
 
-    for resource in data_pkg.iterdir():
-        name = resource.name
+    for name, resource in packaged_templates().items():
         dest = os.path.join(template_dir, name)
 
         if os.path.isfile(dest) and not force:
@@ -67,8 +65,6 @@ def install_default_templates(
 
     if not quiet:
         _report(template_dir, installed, changed, unchanged, force)
-
-    return installed
 
 
 def _same_bytes(resource: Traversable, path: str) -> bool:

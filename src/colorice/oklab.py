@@ -97,10 +97,16 @@ def oklab_to_srgb(lab: np.ndarray) -> np.ndarray:
     return np.clip(linear_to_srgb(oklab_to_linear_rgb(lab)), 0, 1)
 
 
+def hex_to_rgb255(hex_color: str) -> tuple[int, int, int]:
+    """Convert '#rrggbb' to three integers in [0, 255]."""
+    h = hex_color.lstrip("#")
+    r, g, b = (int(h[i : i + 2], 16) for i in (0, 2, 4))
+    return r, g, b
+
+
 def hex_to_srgb(hex_color: str) -> np.ndarray:
     """Convert '#rrggbb' to sRGB [0, 1] array."""
-    h = hex_color.lstrip("#")
-    return np.array([int(h[i : i + 2], 16) / 255.0 for i in (0, 2, 4)])
+    return np.array(hex_to_rgb255(hex_color)) / 255.0
 
 
 def srgb_to_hex(srgb: np.ndarray) -> str:

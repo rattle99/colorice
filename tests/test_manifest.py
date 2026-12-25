@@ -4,19 +4,21 @@ Each app's line takes the real paths, and no row names a home folder.
 """
 
 import dataclasses
-import importlib.resources
 import posixpath
 import re
 
 import pytest
 
-from colorice.templates.manifest import BUNDLED_TEMPLATES, ENTRY_ONLY
+from colorice.templates.manifest import (
+    BUNDLED_TEMPLATES,
+    ENTRY_ONLY,
+    packaged_templates,
+)
 
 
 def test_rows_and_entry_only_names_are_the_packaged_templates():
     names = [row.template for row in BUNDLED_TEMPLATES]
-    root = importlib.resources.files("colorice.data.templates")
-    packaged = {entry.name for entry in root.iterdir() if entry.is_file()}
+    packaged = set(packaged_templates())
     assert len(names) == len(set(names))
     assert not ENTRY_ONLY & set(names)
     assert ENTRY_ONLY | set(names) == packaged

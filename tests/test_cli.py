@@ -1,12 +1,13 @@
 """The command line run in process."""
 
 import dataclasses
-import importlib.resources
 import json
 import os
 import random
 import shlex
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -23,7 +24,7 @@ from colorice.paths import (
     rendered_dir,
 )
 from colorice.scheme import ColorScheme
-from colorice.templates.manifest import BUNDLED_TEMPLATES
+from colorice.templates.manifest import BUNDLED_TEMPLATES, packaged_templates
 
 
 @pytest.fixture
@@ -265,11 +266,11 @@ def test_first_apply_prints_lines_for_installed_apps(
 
 
 def test_init_marks_only_changed_copies(capsys):
-    packaged = importlib.resources.files("colorice.data.templates")
-    names = {entry.name for entry in packaged.iterdir() if entry.is_file()}
+    packaged = packaged_templates()
+    names = set(packaged)
     _write_user_template("kitty.conf", "mine\n")
     Path(default_template_dir(), "foot.ini").write_bytes(
-        packaged.joinpath("foot.ini").read_bytes()
+        packaged["foot.ini"].read_bytes()
     )
     main(["--init"])
     marks = {}
@@ -344,3 +345,15 @@ def test_entry_with_bundled_input(
     ]
     assert sorted(hook_recorder) == (sorted(expected) if hooks_ran else [])
     assert all(command in out for _, command in expected) is not applied
+
+
+def test_parser_loads_no_heavy_package():
+    """--help, --version and --init start without numpy, Pillow or scikit-*."""
+    code = (
+        "import sys; from colorice.cli import build_parser; build_parser(); "
+        "print(sorted({'numpy', 'PIL', 'sklearn', 'skimage'} & set(sys.modules)))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    )
+    assert result.stdout == "[]\n"

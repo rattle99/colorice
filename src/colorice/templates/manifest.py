@@ -1,11 +1,14 @@
 """The bundled templates that --apply renders, and the line that loads each one.
 
-Every bundled template is either a row here or entry-only. A row's rendered
-path is relative to the rendered folder, with forward slashes.
+Every packaged template file is either a row here or entry-only. A row's
+rendered path is relative to the rendered folder, with forward slashes.
 """
 
+import functools
+import importlib.resources
 import os
 from dataclasses import dataclass
+from importlib.resources.abc import Traversable
 
 
 @dataclass(frozen=True)
@@ -134,3 +137,10 @@ BUNDLED_TEMPLATES: tuple[BundledTemplate, ...] = (
 
 # These rewrite a program's whole config, so only a [[templates]] entry renders them.
 ENTRY_ONLY: frozenset[str] = frozenset({"cava.conf", "dunst.conf", "picom.conf"})
+
+
+@functools.cache
+def packaged_templates() -> dict[str, Traversable]:
+    """The packaged template files by file name."""
+    root = importlib.resources.files("colorice.data.templates")
+    return {entry.name: entry for entry in root.iterdir() if entry.is_file()}

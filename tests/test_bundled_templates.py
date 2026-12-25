@@ -17,12 +17,10 @@ from pathlib import Path
 import pytest
 
 from colorice.scheme import ColorScheme
+from colorice.templates.manifest import packaged_templates
 from colorice.templates.pywal_compat import render
 
-_TEMPLATES = importlib.resources.files("colorice.data.templates")
-_TEMPLATE_NAMES = sorted(
-    entry.name for entry in _TEMPLATES.iterdir() if entry.is_file()
-)
+_TEMPLATE_NAMES = sorted(packaged_templates())
 _CONFIG = importlib.resources.files("colorice.data").joinpath("config.toml")
 # The repository's README, which the sdist also ships beside tests/.
 _README = Path(__file__).resolve().parent.parent / "README.md"
@@ -41,7 +39,7 @@ _CONFIG_INPUT_RE = re.compile(
 
 def _render_bundled(scheme: ColorScheme, name: str) -> str:
     """Render the bundled template called name with scheme."""
-    return render(scheme, _TEMPLATES.joinpath(name).read_text(encoding="utf-8"))
+    return render(scheme, packaged_templates()[name].read_text(encoding="utf-8"))
 
 
 def _leftover_placeholders(text: str) -> list[str]:

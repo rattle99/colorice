@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from colorice.oklab import (
     gamut_clamp,
     hex_to_oklab,
-    hex_to_srgb,
+    hex_to_rgb255,
     oklab_chroma,
     oklab_from_lch,
     oklab_hue,
@@ -40,8 +40,7 @@ _MANIPULATIONS = {"lighten", "darken", "saturate", "desaturate"}
 
 def _format_modifiers(name: str, hex_color: str) -> dict[str, str]:
     """Generate format modifier variants for a color variable."""
-    srgb = hex_to_srgb(hex_color)
-    r, g, b = int(srgb[0] * 255), int(srgb[1] * 255), int(srgb[2] * 255)
+    r, g, b = hex_to_rgb255(hex_color)
 
     return {
         f"{name}.strip": hex_color.lstrip("#"),

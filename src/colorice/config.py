@@ -120,34 +120,10 @@ def load_config(path: str | None = None) -> ColoriceConfig:
             raise ValueError(f"Invalid config file {config_path}: {e}") from e
 
     template_dir = data.get("general", {}).get("template_dir", "")
-
-    templates = []
-    for i, t in enumerate(data.get("templates", [])):
-        name = t.get("name", f"template-{i}")
-        if "input" not in t:
-            raise ValueError(
-                f"Template '{name}' in {config_path} is missing required 'input' field."
-            )
-        if "output" not in t:
-            raise ValueError(
-                f"Template '{name}' in {config_path} is missing required 'output' field."
-            )
-        hook = t.get("hook")
-        if hook is not None:
-            hook = _string(hook, f"The hook of template '{name}' in {config_path}")
-        templates.append(
-            TemplateMapping(
-                name=name,
-                input=_expand_path(
-                    t["input"], f"'input' of template '{name}' in {config_path}"
-                ),
-                output=_expand_path(
-                    t["output"], f"'output' of template '{name}' in {config_path}"
-                ),
-                hook=hook,
-            )
-        )
-
+    templates = [
+        _template(i, block, config_path)
+        for i, block in enumerate(data.get("templates", []))
+    ]
     return ColoriceConfig(
         template_dir=(
             _expand_path(template_dir, f"'template_dir' in {config_path}")
@@ -161,14 +137,37 @@ def load_config(path: str | None = None) -> ColoriceConfig:
     )
 
 
+def _template(index: int, block: dict, config_path: str) -> TemplateMapping:
+    """One [[templates]] block; a missing field, a bad path or hook is a ValueError."""
+    name = block.get("name", f"template-{index}")
+    for key in ("input", "output"):
+        if key not in block:
+            raise ValueError(
+                f"Template '{name}' in {config_path} is missing required '{key}' field."
+            )
+    hook = block.get("hook")
+    if hook is not None:
+        hook = _string(hook, f"The hook of template '{name}' in {config_path}")
+    return TemplateMapping(
+        name=name,
+        input=_expand_path(
+            block["input"], f"'input' of template '{name}' in {config_path}"
+        ),
+        output=_expand_path(
+            block["output"], f"'output' of template '{name}' in {config_path}"
+        ),
+        hook=hook,
+    )
+
+
 def _defaults(table: object, config_path: str) -> Defaults:
     """The [defaults] table."""
-    if isinstance(table, dict):
-        return Defaults(
-            **{key: _default(key, value, config_path) for key, value in table.items()}
-        )
-    raise ValueError(
-        f"[defaults] in {config_path} must be a table ({_VALID_DEFAULT_KEYS})."
+    hint = f" ({_VALID_DEFAULT_KEYS})"
+    return Defaults(
+        **{
+            key: _default(key, value, config_path)
+            for key, value in _table(table, "defaults", config_path, hint).items()
+        }
     )
 
 
@@ -208,21 +207,18 @@ def _expand_path(value: object, what: str) -> str:
 
 def _hooks(table: object, config_path: str) -> dict[str, str]:
     """The [hooks] table, in file order."""
-    if isinstance(table, dict):
-        return {
-            name: _string(command, f"Hook '{name}' in {config_path}")
-            for name, command in table.items()
-        }
-    raise ValueError(f"[hooks] in {config_path} must be a table.")
+    return {
+        name: _string(command, f"Hook '{name}' in {config_path}")
+        for name, command in _table(table, "hooks", config_path).items()
+    }
 
 
 def _variables(table: object, config_path: str) -> dict[str, str]:
     """The [variables] table."""
-    if isinstance(table, dict):
-        return {
-            name: _variable(name, value, config_path) for name, value in table.items()
-        }
-    raise ValueError(f"[variables] in {config_path} must be a table.")
+    return {
+        name: _variable(name, value, config_path)
+        for name, value in _table(table, "variables", config_path).items()
+    }
 
 
 def _variable(name: str, value: object, config_path: str) -> str:
@@ -243,3 +239,10 @@ def _string(value: object, what: str) -> str:
     if isinstance(value, str):
         return value
     raise ValueError(f"{what} must be a string.")
+
+
+def _table(value: object, name: str, config_path: str, hint: str = "") -> dict:
+    """value itself when it is a table; otherwise a ValueError naming [name] and hint."""
+    if isinstance(value, dict):
+        return value
+    raise ValueError(f"[{name}] in {config_path} must be a table{hint}.")

@@ -3,7 +3,7 @@
 from collections.abc import Iterable
 
 from colorice.contrast import contrast_ratio
-from colorice.oklab import hex_to_srgb
+from colorice.oklab import hex_to_rgb255
 from colorice.scheme import ColorScheme
 
 # Each color block is 6 chars wide, 8 blocks = 48 chars
@@ -39,16 +39,20 @@ CODE_LINE = (
 SAMPLE_LINES = (PROMPT, HUNK_HEADER, REMOVED_LINE, ADDED_LINE, CODE_LINE)
 
 
+def _escape(code: int, hex_color: str) -> str:
+    """ANSI 24-bit escape for a hex color; code 38 is foreground, 48 background."""
+    r, g, b = hex_to_rgb255(hex_color)
+    return f"\033[{code};2;{r};{g};{b}m"
+
+
 def _fg_escape(hex_color: str) -> str:
     """ANSI 24-bit foreground escape for a hex color."""
-    r, g, b = (int(x * 255) for x in hex_to_srgb(hex_color))
-    return f"\033[38;2;{r};{g};{b}m"
+    return _escape(38, hex_color)
 
 
 def _bg_escape(hex_color: str) -> str:
     """ANSI 24-bit background escape for a hex color."""
-    r, g, b = (int(x * 255) for x in hex_to_srgb(hex_color))
-    return f"\033[48;2;{r};{g};{b}m"
+    return _escape(48, hex_color)
 
 
 RESET = "\033[0m"
