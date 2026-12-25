@@ -102,7 +102,11 @@ def _add_switches(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument("--light", action="store_true", help="Generate light theme")
     parser.add_argument(
-        "-q", "--quiet", action="store_true", help="Suppress preview output"
+        "-q",
+        "--quiet",
+        action="store_true",
+        help="Print no status lines, per-app lines or dry-run listing, and use the "
+        "first palette without asking",
     )
     parser.add_argument(
         "--segment",
@@ -140,7 +144,8 @@ def _add_exit_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--init",
         action="store_true",
-        help="Install default templates to the template directory and exit",
+        help="Install the starter config.toml and copies of the bundled templates "
+        "in their default folders, then exit",
     )
     parser.add_argument(
         "--force",

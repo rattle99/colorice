@@ -110,11 +110,11 @@ xrdb   xrdb -merge ~/.local/share/colorice/rendered/xresources
 
 Each run rewrites the rendered files at the same paths, so the lines you added keep working. The starter hooks then reload kitty, Hyprland, i3, sway, waybar, polybar, picom, dunst, mako and cava when they are running, so those apps pick up the new colours. `colorice --apply` re-applies the saved scheme without extracting again.
 
-To keep a scheme you like, copy `~/.local/share/colorice/colors.json` somewhere else; `colorice --scheme <copy> --apply` makes it the saved scheme again and applies it. A pywal `colors.json` loads too, with background, foreground and cursor taken from its 16 colours.
+To keep a scheme you like, copy `~/.local/share/colorice/colors.json` somewhere else; `colorice --scheme <copy> --apply` makes it the saved scheme again and applies it. A pywal `colors.json` loads too, with background, foreground and cursor taken from its 16 colours. A scheme whose wallpaper path holds a control character or a line break is refused.
 
 ### Customizing
 
-`colorice --init` copies the bundled templates into `~/.config/colorice/templates/` and a starter `config.toml` into `~/.config/colorice/`, for editing. A copy in `~/.config/colorice/templates/` is rendered instead of the bundled template; delete it to go back to the bundled one. `[[templates]]` entries in `config.toml` render a template to a path of your choice, see [Template system](#template-system).
+`colorice --init` copies the bundled templates into `~/.config/colorice/templates/` and a starter `config.toml` into `~/.config/colorice/`, for editing. A copy in your template folder, `~/.config/colorice/templates/` unless you set another, is rendered instead of the bundled template; delete it to go back to the bundled one. `--init` always copies into `~/.config/colorice/templates/`, so if you set `template_dir` under `[general]` to another folder, move the copies there. `[[templates]]` entries in `config.toml` render a template to a path of your choice, see [Template system](#template-system).
 
 - dunst (1.8.0 or later), cava (0.10.6 or later) and picom (9 or later) can load a colors-only file (`dunst-colors.conf`, `cava-theme`, `picom-colors.conf`). For older versions the whole-config templates `dunst.conf`, `cava.conf` and `picom.conf` remain, and with those colorice rewrites the program's full config.
 
@@ -184,7 +184,7 @@ output = "~/.config/kitty/current-theme.conf"     # absolute path where the rend
 
 An entry may also have a `hook`, a shell command run once every file is written; see [Hooks](#hooks).
 
-Paths in `config.toml` (`template_dir`, `input` and `output`) expand `~` and environment variables written `$VAR` or `${VAR}`, so one config can serve machines with different folders; a variable that is not set is an error.
+Paths in `config.toml` (`template_dir` under `[general]`, `input` and `output`) expand `~` and environment variables written `$VAR` or `${VAR}`, so one config can serve machines with different folders; a variable that is not set is an error.
 
 The first time colorice is about to overwrite a file outside its own folders, it keeps the previous version in `~/.local/share/colorice/backups/`.
 
@@ -234,7 +234,7 @@ kitty = "pkill -USR1 -x kitty || true"
 wallpaper = "swww img {wallpaper}"
 ```
 
-- **Order**: first the `hook` of each `[[templates]]` entry whose file was written, in entry order, then the `[hooks]` table from top to bottom. A hook that fails or runs longer than 10 seconds prints a warning, and the others still run.
+- **Order**: first the `hook` of each `[[templates]]` entry whose file was written, in entry order, then the `[hooks]` table from top to bottom. A hook that exits with an error prints a warning unless `-q` is given, one that runs longer than 10 seconds always prints one, and either way the others still run. A hook that starts a program that keeps running must put it in the background with its output sent away, as in `pkill -x swaybg; swaybg -i {wallpaper} >/dev/null 2>&1 &`; otherwise colorice waits for that program to exit and, after 10 seconds, warns that the hook timed out.
 - **Placeholders**: a hook can use every template placeholder: `{wallpaper}`, `{color4}`, `{background.strip}`, `{color1.lighten_20}` and so on. colorice quotes each value for the shell, so a path with spaces or quotes stays one word; do not put quotes around a placeholder yourself. `${name}` is left to the shell, and `{{`, `}}` and any `{name}` colorice does not know stay as written.
 - **Switching off**: delete the line or set it to `""`. `--no-hooks` skips every hook for one run. `--dry-run` runs none and lists each hook with its placeholders filled in.
 
@@ -298,7 +298,7 @@ A flag on the command line wins over `[defaults]`, and `[defaults]` wins over th
 
 - **Apply runs but apps don't change** - make sure each app's own config has the line that loads its rendered file (see step 2 of Quick start; `colorice --apply --dry-run` lists every line). The [reload hooks](#hooks) cover ten apps and are only in a `config.toml` that colorice created; reload any other app yourself, or add a hook for it.
 - **Hook fails for systemd-managed apps** — use `systemctl --user restart <app>` instead of `pkill <app>` (systemd will respawn it without your custom flags otherwise).
-- **Picom hook fails on slower machines** — increase the `sleep` value in the picom hook (default `0.5`).
+- **Picom does not come back on a slower machine** - with the whole-config picom entry for picom older than 9, whose hook stops picom and starts it again, increase the `sleep 0.5` in that hook.
 - **Color8 / comments look dim in some apps** — colorice enforces 4.5:1 against the terminal palette. Some apps bypass the terminal palette and hardcode their own colors (e.g. micro's default monokai theme uses hex values directly). Switch those apps to a colorscheme that uses ANSI named colors (e.g. `set colorscheme simple` in micro).
 
 ## File locations (XDG-compliant)

@@ -102,7 +102,8 @@ def _report(
         print("  No templates found in package.")
         return
     print(
-        f"  Templates in {template_dir} are your copies:"
-        " colorice renders them instead of the bundled ones."
+        f"  Templates in {template_dir} are your copies: colorice renders them"
+        " instead of the bundled ones, unless [general] template_dir names"
+        " another folder."
     )
     print("  Delete a copy to go back to the bundled version.")
