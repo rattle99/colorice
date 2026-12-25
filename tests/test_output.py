@@ -92,7 +92,8 @@ def test_fifo_is_written_into():
 
 
 def test_dev_fd_path_is_written_into(tmp_path):
-    # macOS stats /dev/fd/N as the regular file open behind it.
+    # /dev/fd/N stats as the regular file open behind it, and on Linux it
+    # resolves to that file's own name.
     target = tmp_path / "out.json"
     fd = os.open(target, os.O_WRONLY | os.O_CREAT)
     try:
@@ -100,6 +101,8 @@ def test_dev_fd_path_is_written_into(tmp_path):
     finally:
         os.close(fd)
     assert target.read_text() == "new\n"
+    # A rename would have backed the foreign file up first.
+    assert _backups() == []
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can write to a read-only file")

@@ -102,9 +102,9 @@ def load_config(path: str | None = None) -> ColoriceConfig:
 
     Returns default config (empty template list) if no path is given and the
     default file doesn't exist. Raises ValueError when a given path is not a
-    file, and on malformed TOML, a bad [defaults] or [variables] table, a hook
-    that is not a string, or a path that uses an environment variable that is
-    not set.
+    file, and on malformed TOML, a [general] or [[templates]] of the wrong
+    shape, a bad [defaults] or [variables] table, a hook that is not a string,
+    or a path that uses an environment variable that is not set.
     """
     config_path = os.path.expanduser(path or default_config_path())
 
@@ -119,11 +119,10 @@ def load_config(path: str | None = None) -> ColoriceConfig:
         except tomllib.TOMLDecodeError as e:
             raise ValueError(f"Invalid config file {config_path}: {e}") from e
 
-    template_dir = data.get("general", {}).get("template_dir", "")
-    templates = [
-        _template(i, block, config_path)
-        for i, block in enumerate(data.get("templates", []))
-    ]
+    general = _table(data.get("general", {}), "general", config_path)
+    template_dir = general.get("template_dir", "")
+    blocks = _template_blocks(data.get("templates", []), config_path)
+    templates = [_template(i, block, config_path) for i, block in enumerate(blocks)]
     return ColoriceConfig(
         template_dir=(
             _expand_path(template_dir, f"'template_dir' in {config_path}")
@@ -134,6 +133,17 @@ def load_config(path: str | None = None) -> ColoriceConfig:
         hooks=_hooks(data.get("hooks", {}), config_path),
         defaults=_defaults(data.get("defaults", {}), config_path),
         variables=_variables(data.get("variables", {}), config_path),
+    )
+
+
+def _template_blocks(value: object, config_path: str) -> list[dict]:
+    """The [[templates]] blocks; anything but a list of tables is a ValueError."""
+    if isinstance(value, list):
+        return [_table(block, "[templates]", config_path) for block in value]
+    # Most likely [templates] with single brackets, which TOML reads as one table.
+    raise ValueError(
+        f"'templates' in {config_path} must be written [[templates]], with"
+        " double brackets, one block per template."
     )
 
 

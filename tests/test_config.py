@@ -16,14 +16,29 @@ def test_missing_config_returns_defaults():
 
 
 @pytest.mark.parametrize(
-    "text", [None, "this is not valid toml [[["], ids=["missing", "invalid TOML"]
+    ("text", "hint"),
+    [
+        (None, ""),
+        ("this is not valid toml [[[", ""),
+        ('[templates]\nname = "kitty"\ninput = "a"\noutput = "b"\n', "double brackets"),
+        ("templates = [1]\n", ""),
+        ("general = 1\n", ""),
+    ],
+    ids=[
+        "missing",
+        "invalid TOML",
+        "single-bracket templates",
+        "templates item",
+        "general",
+    ],
 )
-def test_unusable_explicit_config_raises(tmp_path, text):
+def test_unusable_explicit_config_raises(tmp_path, text, hint):
     path = tmp_path / "config.toml"
     if text is not None:
         path.write_text(text, encoding="utf-8")
-    with pytest.raises(ValueError, match=re.escape(str(path))):
+    with pytest.raises(ValueError, match=re.escape(str(path))) as error:
         load_config(str(path))
+    assert hint in str(error.value)
 
 
 def test_load_minimal_config(tmp_path):

@@ -6,6 +6,7 @@ import os
 import random
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -116,10 +117,18 @@ def test_bad_input_exits_cleanly(
     assert not os.path.exists(cache_dir())
 
 
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        lambda data: data["colors"].update(color3=123),
+        lambda data: data.update(wallpaper="/walls/a.png\nexec notify-send injected"),
+    ],
+    ids=["number colour", "line break in wallpaper"],
+)
 @pytest.mark.parametrize("option", ["-o", "--scheme"], ids=["saved", "scheme file"])
-def test_bad_scheme_file_exits_cleanly(sample_scheme, tmp_path, capsys, option):
+def test_bad_scheme_file_exits_cleanly(sample_scheme, tmp_path, capsys, option, spoil):
     data = sample_scheme.to_json()
-    data["colors"]["color3"] = 123
+    spoil(data)
     path = tmp_path / "colors.json"
     path.write_text(json.dumps(data), encoding="utf-8")
     with pytest.raises(SystemExit) as exit_info:
@@ -266,13 +275,27 @@ def test_first_apply_prints_lines_for_installed_apps(
 
 
 def test_init_marks_only_changed_copies(capsys):
+    """--init installs exact copies with a new file's bits and marks changed ones."""
     packaged = packaged_templates()
     names = set(packaged)
     _write_user_template("kitty.conf", "mine\n")
     Path(default_template_dir(), "foot.ini").write_bytes(
         packaged["foot.ini"].read_bytes()
     )
-    main(["--init"])
+    plain = Path(config_dir(), "plain")
+    # Unlike the packaged files' bits, so bits copied from them would show.
+    umask = os.umask(0o077)
+    try:
+        main(["--init"])
+        plain.write_text("")
+    finally:
+        os.umask(umask)
+    config = Path(default_config_path())
+    assert config.read_bytes() == starter_config().read_bytes()
+    assert stat.S_IMODE(config.stat().st_mode) == stat.S_IMODE(plain.stat().st_mode)
+    for name in names - {"kitty.conf"}:
+        installed = Path(default_template_dir(), name)
+        assert installed.read_bytes() == packaged[name].read_bytes()
     marks = {}
     for line in capsys.readouterr().out.splitlines():
         mark, _, name = line.strip().partition(" ")

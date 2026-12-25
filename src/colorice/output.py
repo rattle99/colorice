@@ -2,8 +2,8 @@
 
 Every write to a regular file goes to a temporary file beside the target,
 which is then renamed over it, so a reader sees the old content or the new,
-never part of either. A FIFO or a device is written into, as open() would,
-and a read-only file is refused, as open() would.
+never part of either. A FIFO, a device and any path under /dev/ or /proc/ are
+written into, as open() would, and a read-only file is refused, as open() would.
 
 A target outside colorice's own config, data and cache folders belongs to the
 user. The first write to such a path leaves a record in the backups folder:
@@ -22,6 +22,10 @@ from dataclasses import dataclass
 
 from colorice.paths import cache_dir, config_dir, data_dir
 
+# Names here stand for devices and open files, such as /dev/stdout and
+# /proc/self/fd/1, so a file there is written into, never renamed over.
+_OPEN_FILE_FOLDERS = ("/dev/", "/proc/")
+
 
 @dataclass(frozen=True)
 class WriteResult:
@@ -36,13 +40,13 @@ def write_text(path: str, text: str) -> WriteResult:
     # Stat the path as given: it follows links, and /proc/self/fd links resolve
     # to names that do not exist.
     info = _stat(path)
-    target = os.path.realpath(path)
-    if info is not None and not _is_replaceable(info, target):
+    if info is not None and not _is_replaceable(info, path):
         # A FIFO or a device such as /dev/stdout must be written into, as
         # open() would, not replaced by a rename.
         with open(path, "w", encoding="utf-8") as f:
             f.write(text)
         return WriteResult(created=False, backup=None)
+    target = os.path.realpath(path)
     if info is not None and not os.access(path, os.W_OK):
         # A rename would replace a file its owner made read-only; open() refuses.
         raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), path)
@@ -73,11 +77,14 @@ def _stat(path: str) -> os.stat_result | None:
         return None
 
 
-def _is_replaceable(info: os.stat_result, target: str) -> bool:
+def _is_replaceable(info: os.stat_result, path: str) -> bool:
     """True for a regular file that a rename can replace."""
-    # macOS stats an entry of /dev/fd as the file open behind it, so a
-    # redirected /dev/stdout looks regular there; its name still cannot be renamed over.
-    return stat.S_ISREG(info.st_mode) and not target.startswith("/dev/")
+    # A redirected /dev/stdout stats as the regular file open behind it. Its
+    # name is judged as given, not resolved: Linux resolves it through
+    # /proc/self/fd to the redirected file itself, which a rename would replace.
+    return stat.S_ISREG(info.st_mode) and not os.path.abspath(path).startswith(
+        _OPEN_FILE_FOLDERS
+    )
 
 
 def _missing_record(target: str) -> str | None:

@@ -5,6 +5,7 @@ keys. Without these, a template consuming the JSON could break silently
 because a key was renamed or missing.
 """
 
+import dataclasses
 import json
 
 import pytest
@@ -12,6 +13,8 @@ import pytest
 from colorice.scheme import ColorScheme
 
 _BLACK = {f"color{i}": "#000000" for i in range(16)}
+_LINE_FEED = "/walls/a.png\nexec notify-send injected"
+_LINE_SEPARATOR = "/walls/a.png\u2028exec notify-send injected"
 
 
 def test_special_keys(sample_scheme):
@@ -37,10 +40,18 @@ def test_json_structure(sample_scheme):
 
 
 def test_write_creates_file(sample_scheme, tmp_path):
-    """Write should create a file that loads back as the same scheme."""
+    """Write should create a file that loads back as the same scheme.
+
+    Spaces, quotes and non-ASCII letters, a joined emoji too, are fine in the
+    wallpaper path.
+    """
+    scheme = dataclasses.replace(
+        sample_scheme,
+        wallpaper='/walls/caf\u00e9 "night" \U0001f469\u200d\U0001f4bb.png',
+    )
     path = str(tmp_path / "colors.json")
-    sample_scheme.write(path)
-    assert ColorScheme.load(path) == sample_scheme
+    scheme.write(path)
+    assert ColorScheme.load(path) == scheme
 
 
 @pytest.mark.parametrize(
@@ -52,8 +63,22 @@ def test_write_creates_file(sample_scheme, tmp_path):
         (json.dumps({"colors": dict(list(_BLACK.items())[:5])}), "color5"),
         (json.dumps({"colors": _BLACK | {"color3": "#12345"}}), None),
         (json.dumps({"colors": _BLACK | {"color3": 123}}), None),
+        (json.dumps({"wallpaper": _LINE_FEED, "colors": _BLACK}), repr(_LINE_FEED)),
+        (
+            json.dumps({"wallpaper": _LINE_SEPARATOR, "colors": _BLACK}),
+            repr(_LINE_SEPARATOR),
+        ),
     ],
-    ids=["not JSON", "list", "no colors", "color5 missing", "short hex", "number"],
+    ids=[
+        "not JSON",
+        "list",
+        "no colors",
+        "color5 missing",
+        "short hex",
+        "number",
+        "line feed in wallpaper",
+        "line separator in wallpaper",
+    ],
 )
 def test_bad_file_is_a_value_error(tmp_path, text, named):
     path = tmp_path / "colors.json"

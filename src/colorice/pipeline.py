@@ -21,7 +21,7 @@ from colorice.extraction import (
 )
 from colorice.moods import BaseMood, MoodRegistry
 from colorice.palette import assign_ansi_roles
-from colorice.scheme import ColorScheme
+from colorice.scheme import ColorScheme, check_wallpaper
 
 
 @dataclass(frozen=True)
@@ -95,12 +95,14 @@ def build_palette(
 
 def generate(image: str, options: Options) -> Generated:
     """Every requested mood's scheme for one image."""
-    # Resolved first, so an unknown name fails before any extraction or caching.
+    # Checked first, so an unknown mood or a wallpaper path no scheme may hold
+    # fails before any extraction or caching.
     moods = [MoodRegistry.get(name) for name in options.moods]
+    wallpaper = os.path.abspath(image)
+    check_wallpaper(wallpaper)
     extracted, cached = extract_colors(
         image, n_colors=options.n_colors, segment=options.segment
     )
-    wallpaper = os.path.abspath(image)
     schemes = [
         ColorScheme(
             wallpaper=wallpaper,

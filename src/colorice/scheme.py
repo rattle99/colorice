@@ -4,20 +4,33 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from dataclasses import dataclass
 
 from colorice.output import WriteResult, write_text
 
 _HEX_COLOR_RE = re.compile(r"#[0-9a-fA-F]{6}")
 
+# Control characters, line and paragraph separators. The bundled templates put
+# the wallpaper in a comment near their top, so one of these would let the
+# rest of the path become a line of its own in a config a program runs.
+_LINE_BREAKING_CATEGORIES = frozenset({"Cc", "Zl", "Zp"})
+
 
 @dataclass
 class ColorScheme:
-    """Complete color scheme output."""
+    """Complete color scheme output.
+
+    A wallpaper path that holds a control character or a line break is a
+    ValueError.
+    """
 
     wallpaper: str
     mood: str
     colors: list[str]  # 16 hex colors, color0-color15
+
+    def __post_init__(self) -> None:
+        check_wallpaper(self.wallpaper)
 
     @property
     def background(self) -> str:
@@ -73,12 +86,25 @@ class ColorScheme:
         if isinstance(data, dict):
             wallpaper = data.get("wallpaper")
             mood = data.get("mood")
-            return cls(
-                wallpaper=wallpaper if isinstance(wallpaper, str) else "",
-                mood=mood if isinstance(mood, str) else "unknown",
-                colors=_sixteen_colors(data.get("colors"), path),
-            )
+            colors = _sixteen_colors(data.get("colors"), path)
+            try:
+                return cls(
+                    wallpaper=wallpaper if isinstance(wallpaper, str) else "",
+                    mood=mood if isinstance(mood, str) else "unknown",
+                    colors=colors,
+                )
+            except ValueError as e:
+                raise ValueError(f"{path}: {e}") from e
         raise ValueError(f"{path} does not hold a JSON object.")
+
+
+def check_wallpaper(wallpaper: str) -> None:
+    """ValueError for a wallpaper path with a control character or a line break."""
+    if any(unicodedata.category(c) in _LINE_BREAKING_CATEGORIES for c in wallpaper):
+        raise ValueError(
+            f"The wallpaper path {wallpaper!r} holds a control character"
+            " or a line break."
+        )
 
 
 def _read_json(path: str) -> object:

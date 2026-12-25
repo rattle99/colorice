@@ -4,12 +4,11 @@ An existing file is kept, so user edits are preserved, unless force replaces it
 with the bundled version.
 """
 
-import importlib.resources
 import os
-import shutil
 from importlib.resources.abc import Traversable
 
 from colorice.config import starter_config
+from colorice.output import write_text
 from colorice.templates.manifest import packaged_templates
 
 
@@ -23,9 +22,7 @@ def install_default_config(dest: str, quiet: bool = False, force: bool = False) 
             print(f"  Config already exists: {dest}")
         return False
 
-    os.makedirs(os.path.dirname(dest), exist_ok=True)
-    with importlib.resources.as_file(starter_config()) as src_path:
-        shutil.copy2(src_path, dest)
+    _install(starter_config(), dest)
 
     if not quiet:
         action = "Reset" if force else "Installed"
@@ -46,8 +43,6 @@ def install_default_templates(
 
     Unless quiet, reports which templates were copied and which were kept.
     """
-    os.makedirs(template_dir, exist_ok=True)
-
     installed = []
     changed = []
     unchanged = []
@@ -59,12 +54,17 @@ def install_default_templates(
             (unchanged if _same_bytes(resource, dest) else changed).append(name)
             continue
 
-        with importlib.resources.as_file(resource) as src_path:
-            shutil.copy2(src_path, dest)
+        _install(resource, dest)
         installed.append(name)
 
     if not quiet:
         _report(template_dir, installed, changed, unchanged, force)
+
+
+def _install(resource: Traversable, dest: str) -> None:
+    """Write the packaged resource's text to dest atomically, not its mode or time."""
+    # Decoded from the bytes, not read as text: text mode would turn \r\n into \n.
+    write_text(dest, resource.read_bytes().decode("utf-8"))
 
 
 def _same_bytes(resource: Traversable, path: str) -> bool:
