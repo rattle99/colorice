@@ -2,7 +2,6 @@
 
 import os
 import re
-import tempfile
 
 import pytest
 
@@ -16,25 +15,30 @@ def test_missing_config_returns_defaults():
     assert config.templates == []
 
 
-def test_missing_explicit_config_raises(tmp_path):
+@pytest.mark.parametrize(
+    "text", [None, "this is not valid toml [[["], ids=["missing", "invalid TOML"]
+)
+def test_unusable_explicit_config_raises(tmp_path, text):
     path = tmp_path / "config.toml"
+    if text is not None:
+        path.write_text(text, encoding="utf-8")
     with pytest.raises(ValueError, match=re.escape(str(path))):
         load_config(str(path))
 
 
-def test_load_minimal_config():
+def test_load_minimal_config(tmp_path):
     """Config with just one template should load correctly."""
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".toml", delete=False) as f:
-        f.write("""
+    path = tmp_path / "config.toml"
+    path.write_text(
+        """
 [[templates]]
 name = "kitty"
 input = "kitty.conf"
 output = "~/.config/kitty/colors.conf"
-""")
-        f.flush()
-        config = load_config(f.name)
-
-    os.unlink(f.name)
+""",
+        encoding="utf-8",
+    )
+    config = load_config(str(path))
     assert len(config.templates) == 1
     assert config.templates[0].name == "kitty"
     assert config.templates[0].input == "kitty.conf"
@@ -42,10 +46,11 @@ output = "~/.config/kitty/colors.conf"
     assert config.defaults == Defaults()
 
 
-def test_load_full_config():
+def test_load_full_config(tmp_path):
     """Config with all fields should load correctly."""
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".toml", delete=False) as f:
-        f.write("""
+    path = tmp_path / "config.toml"
+    path.write_text(
+        """
 [general]
 template_dir = "~/my-templates"
 
@@ -71,11 +76,10 @@ min_contrast = 4.5
 
 [variables]
 font = "Monospace 10"
-""")
-        f.flush()
-        config = load_config(f.name)
-
-    os.unlink(f.name)
+""",
+        encoding="utf-8",
+    )
+    config = load_config(str(path))
     assert len(config.templates) == 2
     assert config.templates[0].hook == "killall -USR1 kitty"
     assert config.templates[1].hook is None
@@ -183,17 +187,3 @@ def test_unset_variable_raises(tmp_path, monkeypatch):
         load_config(str(path))
     assert "COLORICE_UNSET" in str(error.value)
     assert "template_dir" in str(error.value)
-
-
-def test_invalid_toml_raises():
-    """Malformed TOML should raise ValueError."""
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".toml", delete=False) as f:
-        f.write("this is not valid toml [[[")
-        f.flush()
-        try:
-            load_config(f.name)
-            assert False, "Should have raised ValueError"
-        except ValueError:
-            pass
-
-    os.unlink(f.name)

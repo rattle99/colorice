@@ -4,12 +4,15 @@ Every template renders all of its placeholders. The Hyprland and Waybar colour
 files bind each scheme name to its own colour, in a form the program reads. The
 colours-only dunst, cava and picom files set nothing but colours, quoted the way
 each program needs. The bundled config names only templates that exist, none of
-its entries is active, and its hooks are the ten reload hooks, in order.
+its entries is active, its hooks are the ten reload hooks, in order, and
+README.md shows each of their lines as written.
 """
 
 import importlib.resources
+import itertools
 import re
 import tomllib
+from pathlib import Path
 
 import pytest
 
@@ -21,6 +24,8 @@ _TEMPLATE_NAMES = sorted(
     entry.name for entry in _TEMPLATES.iterdir() if entry.is_file()
 )
 _CONFIG = importlib.resources.files("colorice.data").joinpath("config.toml")
+# The repository's README, which the sdist also ships beside tests/.
+_README = Path(__file__).resolve().parent.parent / "README.md"
 
 # Only names the engine knows count: rendered Lua, CSS and KDL keep plain braces.
 # Anything may follow the name, so a mistyped modifier is caught as well.
@@ -127,16 +132,37 @@ def test_waybar_colors_have_no_custom_properties(sample_scheme):
     assert ":root" not in text
 
 
+def _starter_config() -> dict:
+    """The bundled config.toml, parsed."""
+    return tomllib.loads(_CONFIG.read_text(encoding="utf-8"))
+
+
+def _hooks_table_lines(text: str) -> list[str]:
+    """The active lines of the [hooks] table in TOML text, as written."""
+    lines = text.splitlines()
+    table = itertools.takewhile(
+        lambda line: not line.lstrip().startswith("["),
+        lines[lines.index("[hooks]") + 1 :],
+    )
+    return [
+        line for line in table if line.strip() and not line.lstrip().startswith("#")
+    ]
+
+
 def test_config_inputs_exist_in_templates():
-    text = _CONFIG.read_text(encoding="utf-8")
-    inputs = _CONFIG_INPUT_RE.findall(text)
+    inputs = _CONFIG_INPUT_RE.findall(_CONFIG.read_text(encoding="utf-8"))
     assert inputs
     missing = sorted(set(inputs) - set(_TEMPLATE_NAMES))
     assert not missing, f"config.toml names missing templates: {missing}"
-    config = tomllib.loads(text)
-    # --apply needs no entry, so the starter config only shows commented examples.
-    assert "templates" not in config, "config.toml has an active entry"
-    assert list(config["hooks"]) == [
+
+
+# --apply needs no entry, so the starter config only shows commented examples.
+def test_config_has_no_active_entry():
+    assert "templates" not in _starter_config(), "config.toml has an active entry"
+
+
+def test_config_hooks_are_the_ten_reload_hooks():
+    assert list(_starter_config()["hooks"]) == [
         "kitty",
         "hyprland",
         "i3",
@@ -148,6 +174,18 @@ def test_config_inputs_exist_in_templates():
         "mako",
         "cava",
     ]
+
+
+# The README shows the starter hooks for people whose config.toml predates them.
+def test_readme_shows_every_starter_hook():
+    if not _README.is_file():
+        pytest.skip(f"no README.md at {_README} in this layout")
+    lines = _hooks_table_lines(_CONFIG.read_text(encoding="utf-8"))
+    # One line per hook, so every hook takes part in the comparison.
+    assert len(lines) == len(_starter_config()["hooks"])
+    readme = set(_README.read_text(encoding="utf-8").splitlines())
+    missing = [line for line in lines if line not in readme]
+    assert not missing, f"README.md lacks these starter hook lines: {missing}"
 
 
 def test_leftover_detector():

@@ -55,6 +55,16 @@ def real_hooks(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(hooks, "execute", _EXECUTE)
 
 
+@pytest.fixture(scope="module")
+def image(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A generated gradient image, written once per test module."""
+    # Imported here: the helpers load numpy, Pillow and scikit-learn, which a
+    # run of one light test file should not pay for.
+    from golden_helpers import write_images
+
+    return write_images(tmp_path_factory.mktemp("images"))["gradient"]
+
+
 @pytest.fixture
 def sample_scheme() -> ColorScheme:
     """A scheme with 16 plausible hex colors."""

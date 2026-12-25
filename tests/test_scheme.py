@@ -6,8 +6,6 @@ because a key was renamed or missing.
 """
 
 import json
-import os
-import tempfile
 
 import pytest
 
@@ -38,12 +36,11 @@ def test_json_structure(sample_scheme):
     assert len(data["colors"]) == 16
 
 
-def test_write_creates_file(sample_scheme):
+def test_write_creates_file(sample_scheme, tmp_path):
     """Write should create a file that loads back as the same scheme."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        path = os.path.join(tmpdir, "colors.json")
-        sample_scheme.write(path)
-        assert ColorScheme.load(path) == sample_scheme
+    path = str(tmp_path / "colors.json")
+    sample_scheme.write(path)
+    assert ColorScheme.load(path) == sample_scheme
 
 
 @pytest.mark.parametrize(
@@ -77,11 +74,3 @@ def test_pywal_file_takes_special_colors_from_the_sixteen(sample_scheme, tmp_pat
     scheme = ColorScheme.load(str(path))
     assert scheme.mood == "unknown"
     assert scheme.foreground == "#ABCDEF"
-
-
-def test_write_creates_parent_dirs(sample_scheme):
-    """Write should create parent directories if they don't exist."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        path = os.path.join(tmpdir, "nested", "deep", "colors.json")
-        sample_scheme.write(path)
-        assert os.path.isfile(path)

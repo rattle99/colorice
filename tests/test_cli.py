@@ -1,18 +1,18 @@
-"""The command line run in process, and the pipeline's extraction cache."""
+"""The command line run in process."""
 
+import dataclasses
 import importlib.resources
 import json
 import os
+import random
 import shlex
 import shutil
 from pathlib import Path
 
-import numpy as np
 import pytest
-from golden_helpers import write_images
 
 from colorice.cli import main
-from colorice.config import Defaults, load_starter_config, starter_config
+from colorice.config import load_starter_config, starter_config
 from colorice.paths import (
     cache_dir,
     config_dir,
@@ -22,14 +22,8 @@ from colorice.paths import (
     default_template_dir,
     rendered_dir,
 )
-from colorice.pipeline import Options, extract_colors, generate, resolve_options
 from colorice.scheme import ColorScheme
 from colorice.templates.manifest import BUNDLED_TEMPLATES
-
-
-@pytest.fixture(scope="module")
-def image(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    return write_images(tmp_path_factory.mktemp("images"))["gradient"]
 
 
 @pytest.fixture
@@ -66,6 +60,23 @@ def test_image_run_writes_scheme(image, tmp_path, pass_folder):
     assert scheme["wallpaper"] == os.path.abspath(wallpaper)
     assert list(scheme["colors"]) == [f"color{i}" for i in range(16)]
     assert not os.path.exists(rendered_dir())
+
+
+def test_folder_run_avoids_saved_wallpaper(
+    image, sample_scheme, tmp_path, monkeypatch, capsys
+):
+    folder = tmp_path / "wallpapers"
+    folder.mkdir()
+    first, second = folder / "a.png", folder / "b.png"
+    for path in (first, second):
+        shutil.copy(image, path)
+    output = tmp_path / "colors.json"
+    dataclasses.replace(sample_scheme, wallpaper=str(first)).write(str(output))
+    # Always the first candidate, so a run that ignored the saved scheme picks a.png.
+    monkeypatch.setattr(random.Random, "choice", lambda self, seq: seq[0])
+    main([str(folder), "--no-preview", "-o", str(output)])
+    assert ColorScheme.load(str(output)).wallpaper == str(second)
+    assert f"Picked {second}" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
@@ -117,9 +128,14 @@ def test_bad_scheme_file_exits_cleanly(sample_scheme, tmp_path, capsys, option):
     assert _contents(data_dir()) == []
 
 
-def test_scheme_file_with_image_is_a_usage_error():
+@pytest.mark.parametrize(
+    "flags",
+    [["--scheme", "liked.json"], ["--colors", "2"], ["--colors", "17"]],
+    ids=["image and scheme file", "2 colors", "17 colors"],
+)
+def test_usage_error_exits_with_2(image, flags):
     with pytest.raises(SystemExit) as exit_info:
-        main(["example.jpg", "--scheme", "liked.json"])
+        main([str(image), *flags])
     assert exit_info.value.code == 2
 
 
@@ -143,6 +159,18 @@ def test_scheme_file_is_saved_then_applied(
         assert ColorScheme.load(default_output_path()) == sample_scheme
 
 
+def test_scheme_file_to_stdout_saves_nothing(
+    sample_scheme, tmp_path, monkeypatch, capsys
+):
+    liked = tmp_path / "liked.json"
+    liked.write_text(json.dumps(sample_scheme.to_json()), encoding="utf-8")
+    # The home folder is in tmp_path too, so a file written anywhere would show here.
+    monkeypatch.chdir(tmp_path)
+    main(["--scheme", str(liked), "-o", "-"])
+    assert json.loads(capsys.readouterr().out) == sample_scheme.to_json()
+    assert os.listdir(tmp_path) == ["liked.json"]
+
+
 @pytest.mark.parametrize(
     ("flags", "mood"),
     [([], "cool"), (["-m", "warm,vibrant"], "warm")],
@@ -153,44 +181,6 @@ def test_defaults_moods_unless_flag_given(image, tmp_path, flags, mood):
     output = tmp_path / "colors.json"
     main([str(image), "-q", "-o", str(output), *flags])
     assert json.loads(output.read_text(encoding="utf-8"))["mood"] == mood
-
-
-_CONFIGURED = Defaults(moods=("cool",), min_contrast=4.5)
-
-
-@pytest.mark.parametrize(
-    ("given", "defaults", "expected"),
-    [
-        ({}, Defaults(), Options()),
-        ({}, _CONFIGURED, Options(moods=("cool",), min_contrast=4.5)),
-        ({"moods": ("warm",)}, _CONFIGURED, Options(moods=("warm",), min_contrast=4.5)),
-        (
-            {"min_contrast": 3.0},
-            _CONFIGURED,
-            Options(moods=("cool",), min_contrast=3.0),
-        ),
-    ],
-    ids=[
-        "built-in",
-        "config",
-        "moods flag over config",
-        "min_contrast flag over config",
-    ],
-)
-def test_resolve_options(given, defaults, expected):
-    assert resolve_options(given, defaults) == expected
-
-
-def test_second_extraction_uses_cache(image):
-    first, first_cached = extract_colors(str(image), n_colors=8, segment=False)
-    second, second_cached = extract_colors(str(image), n_colors=8, segment=False)
-    assert (first_cached, second_cached) == (False, True)
-    np.testing.assert_array_equal(first, second)
-
-
-def test_missing_image_is_a_value_error(tmp_path):
-    with pytest.raises(ValueError):
-        generate(str(tmp_path / "missing.png"), Options())
 
 
 @pytest.mark.parametrize(
@@ -346,10 +336,11 @@ def test_entry_with_bundled_input(
     assert (out == "") is applied
     assert (f"  [dry-run] dunst -> {output}" in out) is not applied
     assert (f"  Kept the previous {output} as " in err) is applied
-    # The entry's hook comes first, then the table; a dry run lists them instead.
+    # Each hook runs once, filled from the saved scheme; a dry run lists them
+    # instead. Their order is pinned in test_hooks.py.
     expected = [
         ("dunst", "echo entry"),
         ("after", f"echo {shlex.quote(saved_scheme.wallpaper)}"),
     ]
-    assert hook_recorder == (expected if hooks_ran else [])
+    assert sorted(hook_recorder) == (sorted(expected) if hooks_ran else [])
     assert all(command in out for _, command in expected) is not applied
