@@ -33,7 +33,7 @@ def isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 def refuse_hooks(monkeypatch: pytest.MonkeyPatch) -> None:
     """Fail any test that would execute a hook: the starter config signals real programs."""
 
-    def refuse(name: str, command: str, quiet: bool) -> None:
+    def refuse(name: str, command: str) -> None:
         pytest.fail(f"hook {name} would have run: {command}")
 
     monkeypatch.setattr(hooks, "execute", refuse)
@@ -44,7 +44,7 @@ def hook_recorder(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
     """Record each hook as (name, command) instead of executing it."""
     calls: list[tuple[str, str]] = []
     monkeypatch.setattr(
-        hooks, "execute", lambda name, command, quiet: calls.append((name, command))
+        hooks, "execute", lambda name, command: calls.append((name, command))
     )
     return calls
 

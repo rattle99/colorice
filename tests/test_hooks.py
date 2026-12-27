@@ -2,11 +2,13 @@
 
 import dataclasses
 import shlex
+from pathlib import Path
 
 import pytest
 
 from colorice import hooks
 from colorice.config import ColoriceConfig, TemplateMapping
+from colorice.scheme import ColorScheme
 from colorice.templates.applicator import apply_all_templates
 
 
@@ -61,19 +63,40 @@ def test_unfillable_hook_is_skipped(sample_scheme, hook_recorder, capsys):
     assert "reload" in capsys.readouterr().err
 
 
+def _next_runs_after(command: str, scheme: ColorScheme, tmp_path: Path) -> bool:
+    """Run command as hook "first" with quiet on, then hook "next"; whether next ran."""
+    marker = tmp_path / "next-ran"
+    table = {"first": command, "next": f"touch {shlex.quote(str(marker))}"}
+    hooks.run(scheme, [], table, dry_run=False, quiet=True)
+    return marker.exists()
+
+
 @pytest.mark.parametrize(
     ("command", "timeout", "shown"),
-    [("echo oops >&2; exit 3", 10, "oops"), ("sleep 5", 1, "timed out")],
-    ids=["non-zero exit", "timeout"],
+    [
+        ("echo oops >&2; exit 3", 10, "exit status 3: oops"),
+        # The line ends straight after the status: no colon.
+        ("exit 4", 10, "exit status 4\n"),
+        ("yes x | head -n 3000 >&2; echo last >&2; exit 5", 10, "last"),
+        ("sleep 5", 1, "timed out"),
+    ],
+    ids=["non-zero exit", "no stderr text", "long stderr", "timeout"],
 )
 def test_failed_hook_warns_and_next_still_runs(
     real_hooks, sample_scheme, tmp_path, monkeypatch, capsys, command, timeout, shown
 ):
     monkeypatch.setattr(hooks, "TIMEOUT", timeout)
-    marker = tmp_path / "next-ran"
-    table = {"first": command, "next": f"touch {shlex.quote(str(marker))}"}
-    hooks.run(sample_scheme, [], table, dry_run=False, quiet=False)
+    assert _next_runs_after(command, sample_scheme, tmp_path)
     err = capsys.readouterr().err
     assert "first" in err
     assert shown in err
-    assert marker.exists()
+    # Only the end of a long stderr is shown.
+    assert len(err) < hooks.STDERR_TAIL + 100
+
+
+def test_background_program_does_not_hold_the_hook(
+    real_hooks, sample_scheme, tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setattr(hooks, "TIMEOUT", 1)
+    assert _next_runs_after("sleep 3 &", sample_scheme, tmp_path)
+    assert capsys.readouterr().err == ""

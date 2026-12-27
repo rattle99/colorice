@@ -7,11 +7,14 @@ ${name}, doubled braces and names colorice does not know are left as written,
 so hooks written before placeholders existed run unchanged.
 """
 
+import os
 import re
 import shlex
 import subprocess
+import tempfile
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from typing import IO
 
 from colorice.config import TemplateMapping
 from colorice.messages import warn
@@ -19,6 +22,7 @@ from colorice.scheme import ColorScheme
 from colorice.templates.variables import build_variables
 
 TIMEOUT = 10  # seconds a hook may run before it is stopped
+STDERR_TAIL = 2000  # bytes from the end of a failed hook's stderr in its warning
 
 # Earlier alternatives win at the same position, so a shell expansion and a
 # doubled brace are matched whole and kept before a placeholder can match inside.
@@ -55,31 +59,39 @@ def substitute(
     return _TOKEN_RE.sub(_replace, command)
 
 
-def execute(name: str, command: str, quiet: bool) -> None:
-    """Run one command through the shell; a failure is reported, never raised.
-
-    A non-zero exit is silent with quiet; a timeout or a command that cannot
-    start always warns.
-    """
+def execute(name: str, command: str) -> None:
+    """Run one command through the shell; a failure is reported, never raised."""
     try:
-        result = subprocess.run(
-            command,
-            check=False,
-            shell=True,
-            timeout=TIMEOUT,
-            capture_output=True,
-            text=True,
-            # Undecodable output must not stop the run.
-            errors="replace",
-        )
+        # A file, not a pipe: a program the hook leaves running inherits it,
+        # and reading a pipe to its end would wait until that program exits.
+        with tempfile.TemporaryFile() as stderr:
+            exit_status = subprocess.run(
+                command,
+                check=False,
+                shell=True,
+                timeout=TIMEOUT,
+                stdout=subprocess.DEVNULL,
+                stderr=stderr,
+            ).returncode
+            text = _tail(stderr) if exit_status != 0 else ""
     except subprocess.TimeoutExpired:
         warn(f"hook {name} timed out after {TIMEOUT} seconds")
         return
     except OSError as e:
         warn(f"hook {name} could not run: {e}")
         return
-    if result.returncode != 0 and not quiet:
-        warn(f"hook {name} failed: {result.stderr.strip()}")
+    if exit_status != 0:
+        detail = f": {text}" if text else ""
+        warn(f"hook {name} failed with exit status {exit_status}{detail}")
+
+
+def _tail(file: IO[bytes]) -> str:
+    """The last STDERR_TAIL bytes of the file as stripped text."""
+    # The hook wrote through this same open file, so its offset is at the end.
+    size = file.seek(0, os.SEEK_END)
+    file.seek(max(0, size - STDERR_TAIL))
+    # Undecodable output must not stop the run.
+    return file.read(STDERR_TAIL).decode("utf-8", errors="replace").strip()
 
 
 def run(
@@ -103,6 +115,6 @@ def run(
             warn(f"hook {hook.name} skipped: {e}")
             continue
         if not dry_run:
-            execute(hook.name, command, quiet)
+            execute(hook.name, command)
         elif not quiet:
             print(f"  [dry-run] hook {hook.name}: {command}")

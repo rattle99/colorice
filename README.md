@@ -261,7 +261,9 @@ kitty = "pkill -USR1 -x kitty || true"
 wallpaper = "swww img {wallpaper}"
 ```
 
-- **Order**: first the `hook` of each `[[templates]]` entry whose file was written, in entry order, then the `[hooks]` table from top to bottom. A hook that exits with an error prints a warning unless `-q` is given, one that runs longer than 10 seconds always prints one, and either way the others still run. A hook that starts a program that keeps running must put it in the background with its output sent away, as in `pkill -x swaybg; swaybg -i {wallpaper} >/dev/null 2>&1 &`; otherwise colorice waits for that program to exit and, after 10 seconds, warns that the hook timed out.
+- **Order**: first the `hook` of each `[[templates]]` entry whose file was written, in entry order, then the `[hooks]` table from top to bottom.
+- **Warnings**: if a hook exits with an error, colorice prints a warning. If a hook runs for more than 10 seconds, colorice also prints a warning. The `-q` option does not hide these warnings. After a warning, colorice continues with the other hooks.
+- **Programs that continue to run**: a hook must exit quickly. If a hook starts a program that continues to run, the hook must put it in the background with `&`. If the hook does not do this, colorice prints a warning after 10 seconds. colorice keeps the error output of a hook in a temporary file, and a program that continues to run continues to write there. To prevent this, also send the output of that program to `/dev/null`, as in `pkill -x swaybg; swaybg -i {wallpaper} >/dev/null 2>&1 &`.
 - **Placeholders**: a hook can use every template placeholder: `{wallpaper}`, `{color4}`, `{background.strip}`, `{color1.lighten_20}` and so on. colorice quotes each value for the shell, so a path with spaces or quotes stays one word; do not put quotes around a placeholder yourself. `${name}` is left to the shell, and `{{`, `}}` and any `{name}` colorice does not know stay as written.
 - **Switching off**: delete the line or set it to `""`. `--no-hooks` skips every hook for one run. `--dry-run` runs none and lists each hook with its placeholders filled in.
 
