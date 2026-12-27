@@ -57,7 +57,7 @@
 # name = "picom"
 # input = "picom.conf"
 # output = "~/.config/picom.conf"
-# hook = "pkill -q picom; sleep 0.5 && picom --daemon"  # increase sleep on slower machines if picom fails to restart
+# hook = "pkill -USR1 -x picom || true"
 
 # These run after every --apply; delete a line or set it to "" to switch it off, and --no-hooks skips them for one run.
 [hooks]

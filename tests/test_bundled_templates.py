@@ -3,8 +3,9 @@
 Every template renders all of its placeholders. The Hyprland and Waybar colour
 files bind each scheme name to its own colour, in a form the program reads. The
 colours-only dunst, cava and picom files set nothing but colours, quoted the way
-each program needs. The bundled config names only templates that exist, none of
-its entries is active, its hooks are the ten reload hooks, in order, and
+each program needs. A wallpaper path that holds */ cannot end a comment early in
+the rofi and waybar files. The bundled config names only templates that exist,
+none of its entries is active, its hooks are the ten reload hooks, in order, and
 README.md shows each of their lines as written.
 """
 
@@ -12,6 +13,7 @@ import importlib.resources
 import itertools
 import re
 import tomllib
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -123,6 +125,28 @@ def test_hyprland_lua_returns_one_table(sample_scheme):
     assert text.count("{") == text.count("}")
 
 
+# A folder name may hold */, which ends a block comment early. comment_re finds
+# comments the way the format's parser does: the first opener wins, and a block
+# comment ends at the first */. CSS has no line comment, so only the rofi file
+# can name the wallpaper.
+@pytest.mark.parametrize(
+    ("name", "comment_re", "names_wallpaper"),
+    [
+        ("rofi-colors.rasi", r"//[^\n]*|/\*.*?\*/", True),
+        ("waybar-colors.css", r"/\*.*?\*/", False),
+    ],
+    ids=["rofi-colors.rasi", "waybar-colors.css"],
+)
+def test_wallpaper_path_cannot_end_a_comment(
+    sample_scheme, name, comment_re, names_wallpaper
+):
+    starred = replace(sample_scheme, wallpaper="/walls/pics*/a.png")
+    renders = [_render_bundled(scheme, name) for scheme in (sample_scheme, starred)]
+    plain, tricky = (re.sub(comment_re, "", text, flags=re.DOTALL) for text in renders)
+    assert plain == tricky
+    assert (starred.wallpaper in renders[1]) is names_wallpaper
+
+
 # Waybar is GTK 3, whose CSS has @define-color but no custom properties or :root.
 def test_waybar_colors_have_no_custom_properties(sample_scheme):
     text = _render_bundled(sample_scheme, "waybar-colors.css")
@@ -172,6 +196,8 @@ def test_config_hooks_are_the_ten_reload_hooks():
         "mako",
         "cava",
     ]
+    # pkill -q reads the next word as a value to send, so it stops nothing.
+    assert "pkill -q" not in _CONFIG.read_text(encoding="utf-8")
 
 
 # The README shows the starter hooks for people whose config.toml predates them.

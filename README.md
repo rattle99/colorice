@@ -327,7 +327,6 @@ A flag on the command line wins over `[defaults]`, and `[defaults]` wins over th
 
 - **Apply runs, but the apps do not change** - make sure that the config of each app has its line from step 2 of Quick start. To see these lines again, run `colorice --apply --dry-run`. If it shows `skipped: no folder` for an app, make the folder that it names. Then run `colorice --apply` again. The [reload hooks](#hooks) cover ten apps and are only in a `config.toml` that colorice created. Reload any other app yourself, or add a hook for it.
 - **Hook fails for systemd-managed apps** — use `systemctl --user restart <app>` instead of `pkill <app>` (systemd will respawn it without your custom flags otherwise).
-- **Picom does not come back on a slower machine** - with the whole-config picom entry for picom older than 9, whose hook stops picom and starts it again, increase the `sleep 0.5` in that hook.
 - **Color8 / comments look dim in some apps** — colorice enforces 4.5:1 against the terminal palette. Some apps bypass the terminal palette and hardcode their own colors (e.g. micro's default monokai theme uses hex values directly). Switch those apps to a colorscheme that uses ANSI named colors (e.g. `set colorscheme simple` in micro).
 
 ## File locations (XDG-compliant)
