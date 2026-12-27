@@ -1,11 +1,12 @@
-"""Tests for the terminal palette preview."""
+"""Tests for the terminal palette preview and for when the question is asked."""
 
 import re
+import sys
 
 import pytest
 
 from colorice.contrast import contrast_ratio
-from colorice.display import preview_palette
+from colorice.display import interactive_select, preview_palette
 from colorice.scheme import ColorScheme
 
 _ESCAPE = re.compile(r"\033\[[0-9;]*m")
@@ -49,3 +50,10 @@ def test_ratio_row_matches_contrast_against_background(
     ]
     bg = sample_scheme.background
     assert row == [f"{contrast_ratio(c, bg):.1f}" for c in sample_scheme.colors[1:8]]
+
+
+def test_closed_stderr_is_not_asked(sample_scheme, monkeypatch) -> None:
+    # With stderr closed, as after 2>&-, Python leaves sys.stderr as None.
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys, "stderr", None)
+    assert interactive_select([sample_scheme]) is sample_scheme

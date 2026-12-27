@@ -1,6 +1,8 @@
 """Terminal palette preview using ANSI 24-bit escape codes."""
 
+import sys
 from collections.abc import Iterable
+from typing import TextIO
 
 from colorice.contrast import contrast_ratio
 from colorice.oklab import hex_to_rgb255
@@ -111,19 +113,31 @@ def preview_palette(scheme: ColorScheme, index: int, total: int) -> str:
     return "\n".join(lines)
 
 
-def interactive_select(schemes: list[ColorScheme]) -> ColorScheme:
-    """Display all palettes and prompt user to select one."""
-    import sys
+def _is_terminal(stream: TextIO | None) -> bool:
+    """True for an open stream on a terminal; Python sets a closed one to None."""
+    return stream is not None and stream.isatty()
 
-    if not sys.stdin.isatty():
+
+def interactive_select(schemes: list[ColorScheme]) -> ColorScheme:
+    """Show every palette on stderr and ask there which one to use.
+
+    stdout stays free for data such as the JSON of `-o -`. Asks only when
+    stdin and stderr are both terminals, so the person can see the question;
+    otherwise returns the first scheme and prints nothing.
+    """
+    if not (_is_terminal(sys.stdin) and _is_terminal(sys.stderr)):
         return schemes[0]
 
     for i, scheme in enumerate(schemes, 1):
-        print(preview_palette(scheme, i, len(schemes)))
+        print(preview_palette(scheme, i, len(schemes)), file=sys.stderr)
 
     while True:
+        # input() writes its prompt to stdout, so the question is written here.
+        # stderr is line-buffered and the question ends without a line break.
+        sys.stderr.write(f"  Select palette (1-{len(schemes)}): ")
+        sys.stderr.flush()
         try:
-            choice = input(f"  Select palette (1-{len(schemes)}): ").strip()
+            choice = input().strip()
             idx = int(choice) - 1
             if 0 <= idx < len(schemes):
                 return schemes[idx]
@@ -131,4 +145,4 @@ def interactive_select(schemes: list[ColorScheme]) -> ColorScheme:
             return schemes[0]
         except ValueError:
             pass
-        print(f"  Please enter a number between 1 and {len(schemes)}")
+        print(f"  Please enter a number between 1 and {len(schemes)}", file=sys.stderr)

@@ -16,6 +16,7 @@ import pytest
 
 from colorice.cli import main
 from colorice.config import load_starter_config, starter_config
+from colorice.display import preview_palette
 from colorice.paths import (
     cache_dir,
     config_dir,
@@ -268,6 +269,31 @@ def test_json_is_all_of_stdout(image, capsys, flags, config_contents, data_conte
     json.loads(capsys.readouterr().out)
     assert _contents(config_dir()) == config_contents
     assert _contents(data_dir()) == data_contents
+
+
+@pytest.mark.parametrize(
+    ("terminals", "asked"),
+    [(["stdin", "stderr"], True), (["stdin"], False)],
+    ids=["terminal", "stderr not a terminal"],
+)
+def test_selection_asks_on_stderr(image, monkeypatch, capsys, terminals, asked):
+    """stdout holds only the JSON; colorice asks only where the question shows."""
+    for name in terminals:
+        monkeypatch.setattr(getattr(sys, name), "isatty", lambda: True)
+    answers = ["two", "2"]
+    # No parameter, so a prompt given to input() fails the test.
+    monkeypatch.setattr("builtins.input", lambda: answers.pop(0))
+    moods = ["vibrant", "warm"]
+    main([str(image), "-m", ",".join(moods), "-o", "-"])
+    out, err = capsys.readouterr()
+    data = json.loads(out)
+    chosen = ColorScheme(data["wallpaper"], data["mood"], [*data["colors"].values()])
+    position = 2 if asked else 1
+    assert chosen.mood == moods[position - 1]
+    assert answers == ([] if asked else ["two", "2"])
+    assert (preview_palette(chosen, position, len(moods)) in err) is asked
+    assert err.count("  Select palette (1-2): ") == (2 if asked else 0)
+    assert ("  Please enter a number between 1 and 2\n" in err) is asked
 
 
 def test_apply_writes_into_existing_app_folders(saved_scheme, capsys):
