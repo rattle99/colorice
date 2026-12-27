@@ -1,8 +1,14 @@
 """Shared test fixtures and options."""
 
+from pathlib import Path
+
 import pytest
 
+from colorice import hooks
 from colorice.scheme import ColorScheme
+
+# Kept before any test replaces it.
+_EXECUTE = hooks.execute
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -11,6 +17,52 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         action="store_true",
         help="rewrite tests/golden/palettes.json from the current code before comparing",
     )
+
+
+@pytest.fixture(autouse=True)
+def isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Point the home and XDG folders into tmp_path, so no test touches the real ones."""
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(home / ".local" / "share"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(home / ".cache"))
+
+
+@pytest.fixture(autouse=True)
+def refuse_hooks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail any test that would execute a hook: the starter config signals real programs."""
+
+    def refuse(name: str, command: str) -> None:
+        pytest.fail(f"hook {name} would have run: {command}")
+
+    monkeypatch.setattr(hooks, "execute", refuse)
+
+
+@pytest.fixture
+def hook_recorder(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    """Record each hook as (name, command) instead of executing it."""
+    calls: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        hooks, "execute", lambda name, command: calls.append((name, command))
+    )
+    return calls
+
+
+@pytest.fixture
+def real_hooks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Execute hooks for real: only for tests of the executor, with their own commands."""
+    monkeypatch.setattr(hooks, "execute", _EXECUTE)
+
+
+@pytest.fixture(scope="module")
+def image(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A generated gradient image, written once per test module."""
+    # Imported here: the helpers load numpy, Pillow and scikit-learn, which a
+    # run of one light test file should not pay for.
+    from golden_helpers import write_images
+
+    return write_images(tmp_path_factory.mktemp("images"))["gradient"]
 
 
 @pytest.fixture

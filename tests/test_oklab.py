@@ -11,8 +11,8 @@ from colorice.oklab import (
     oklab_hue,
     oklab_lightness,
     oklab_to_hex,
-    srgb_to_oklab,
     oklab_to_srgb,
+    srgb_to_oklab,
 )
 
 

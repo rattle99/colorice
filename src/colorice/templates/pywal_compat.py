@@ -1,12 +1,12 @@
-"""Pywal-compatible template engine.
+"""Pywal-style template engine.
 
-Reads templates with {color0}..{color15}, {background}, etc. placeholders
-and performs substitution. Supports pywal format modifiers (.strip, .rgb, etc.)
-and colorice color manipulation filters (.lighten_20, .darken_15, etc.).
+Substitutes {color0}..{color15}, {background}, etc. placeholders in template
+text. Supports pywal format modifiers (.strip, .rgb, etc.) and colorice color
+manipulation filters (.lighten_20, .darken_15, etc.).
 """
 
-import os
 import re
+from collections.abc import Mapping
 
 from colorice.scheme import ColorScheme
 from colorice.templates.variables import build_variables
@@ -15,14 +15,19 @@ from colorice.templates.variables import build_variables
 _PLACEHOLDER_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_.]*)\}")
 
 
-def render(scheme: ColorScheme, template_content: str) -> str:
+def render(
+    scheme: ColorScheme,
+    template_content: str,
+    user_variables: Mapping[str, str] | None = None,
+) -> str:
     """Render a template string by substituting color variables.
 
     Placeholders like {color0}, {background.strip}, {color4.lighten_20}
-    are replaced with their resolved values. Unknown placeholders are
-    left unchanged. Escaped braces {{ and }} become literal { and }.
+    and the names in user_variables are replaced with their resolved values.
+    Unknown placeholders are left unchanged. Escaped braces {{ and }} become
+    literal { and }.
     """
-    variables = build_variables(scheme, template_content)
+    variables = build_variables(scheme, template_content, user_variables)
 
     # Temporarily replace escaped braces so they're not matched
     content = template_content.replace("{{", "\x00LBRACE\x00")
@@ -41,33 +46,3 @@ def render(scheme: ColorScheme, template_content: str) -> str:
     content = content.replace("\x00RBRACE\x00", "}")
 
     return content
-
-
-def apply_template(
-    scheme: ColorScheme,
-    template_path: str,
-    output_path: str,
-    dry_run: bool = False,
-) -> str:
-    """Read a template file, render it, and write the output.
-
-    Args:
-        scheme: Color scheme to apply.
-        template_path: Path to the template file.
-        output_path: Path to write the rendered output.
-        dry_run: If True, return rendered content without writing.
-
-    Returns:
-        The rendered content.
-    """
-    with open(template_path) as f:
-        template_content = f.read()
-
-    rendered = render(scheme, template_content)
-
-    if not dry_run:
-        os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
-        with open(output_path, "w") as f:
-            f.write(rendered)
-
-    return rendered

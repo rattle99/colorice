@@ -1,4 +1,4 @@
-"""Generated test images and the palette pipeline, shared by tests and review tools.
+"""Generated test images and extraction methods, shared by tests and review tools.
 
 The images use only integer steps and correctly rounded arithmetic (+ - * / and
 sqrt), so every platform writes the same pixels.
@@ -13,16 +13,14 @@ from PIL import Image
 from colorice.extraction import (
     extract_dominant_colors,
     extract_dominant_colors_segmented,
-    fill_color_gaps,
     load_and_resize,
 )
-from colorice.moods import MoodRegistry
-from colorice.palette import assign_ansi_roles
+from colorice.pipeline import Options
 
 WIDTH, HEIGHT = 640, 360
-# The command-line defaults.
-N_COLORS = 8
-MIN_CONTRAST = 7.0
+# The built-in run settings.
+N_COLORS = Options().n_colors
+MIN_CONTRAST = Options().min_contrast
 
 RGB = tuple[int, int, int]
 
@@ -152,17 +150,6 @@ METHODS: dict[str, Callable[[str], list[np.ndarray]]] = {
     "cluster": _cluster,
     "segment": _segment,
 }
-# Modes and slot assignments by name, as make_palette's light and semantic flags.
+# Modes and slot assignments by name, as build_palette's light and semantic flags.
 MODES: dict[str, bool] = {"dark": False, "light": True}
 ASSIGNMENTS: dict[str, bool] = {"aesthetic": False, "semantic": True}
-
-
-def make_palette(
-    extracted: list[np.ndarray], mood: str, light: bool, semantic: bool
-) -> list[str]:
-    """Turn extracted Oklab colours into 16 hex colours, as the command line does."""
-    colors = fill_color_gaps(extracted) if semantic else extracted
-    transformed = MoodRegistry.get(mood).transform(colors)
-    return assign_ansi_roles(
-        transformed, min_contrast=MIN_CONTRAST, light=light, semantic=semantic
-    )

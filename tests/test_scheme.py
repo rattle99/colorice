@@ -5,9 +5,16 @@ keys. Without these, a template consuming the JSON could break silently
 because a key was renamed or missing.
 """
 
+import dataclasses
 import json
-import os
-import tempfile
+
+import pytest
+
+from colorice.scheme import ColorScheme
+
+_BLACK = {f"color{i}": "#000000" for i in range(16)}
+_LINE_FEED = "/walls/a.png\nexec notify-send injected"
+_LINE_SEPARATOR = "/walls/a.png\u2028exec notify-send injected"
 
 
 def test_special_keys(sample_scheme):
@@ -32,21 +39,63 @@ def test_json_structure(sample_scheme):
     assert len(data["colors"]) == 16
 
 
-def test_write_creates_file(sample_scheme):
-    """Write should create the output file with valid JSON."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        path = os.path.join(tmpdir, "colors.json")
-        sample_scheme.write(path)
-        assert os.path.isfile(path)
-        with open(path) as f:
-            data = json.load(f)
-        assert data["mood"] == "vibrant"
-        assert len(data["colors"]) == 16
+def test_write_creates_file(sample_scheme, tmp_path):
+    """Write should create a file that loads back as the same scheme.
+
+    Spaces, quotes and non-ASCII letters, a joined emoji too, are fine in the
+    wallpaper path.
+    """
+    scheme = dataclasses.replace(
+        sample_scheme,
+        wallpaper='/walls/caf\u00e9 "night" \U0001f469\u200d\U0001f4bb.png',
+    )
+    path = str(tmp_path / "colors.json")
+    scheme.write(path)
+    assert ColorScheme.load(path) == scheme
 
 
-def test_write_creates_parent_dirs(sample_scheme):
-    """Write should create parent directories if they don't exist."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        path = os.path.join(tmpdir, "nested", "deep", "colors.json")
-        sample_scheme.write(path)
-        assert os.path.isfile(path)
+@pytest.mark.parametrize(
+    ("text", "named"),
+    [
+        ("{", None),
+        ("[]", None),
+        (json.dumps({"wallpaper": "/tmp/test.jpg"}), None),
+        (json.dumps({"colors": dict(list(_BLACK.items())[:5])}), "color5"),
+        (json.dumps({"colors": _BLACK | {"color3": "#12345"}}), None),
+        (json.dumps({"colors": _BLACK | {"color3": 123}}), None),
+        (json.dumps({"wallpaper": _LINE_FEED, "colors": _BLACK}), repr(_LINE_FEED)),
+        (
+            json.dumps({"wallpaper": _LINE_SEPARATOR, "colors": _BLACK}),
+            repr(_LINE_SEPARATOR),
+        ),
+    ],
+    ids=[
+        "not JSON",
+        "list",
+        "no colors",
+        "color5 missing",
+        "short hex",
+        "number",
+        "line feed in wallpaper",
+        "line separator in wallpaper",
+    ],
+)
+def test_bad_file_is_a_value_error(tmp_path, text, named):
+    path = tmp_path / "colors.json"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError) as error:
+        ColorScheme.load(str(path))
+    assert str(path) in str(error.value)
+    assert named is None or named in str(error.value)
+
+
+def test_pywal_file_takes_special_colors_from_the_sixteen(sample_scheme, tmp_path):
+    data = sample_scheme.to_json()
+    del data["mood"]
+    data["special"] = {"background": "#000000", "foreground": "#ffffff"}
+    data["colors"]["color7"] = "#ABCDEF"
+    path = tmp_path / "colors.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    scheme = ColorScheme.load(str(path))
+    assert scheme.mood == "unknown"
+    assert scheme.foreground == "#ABCDEF"

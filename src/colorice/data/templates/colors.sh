@@ -1,6 +1,6 @@
 # colorice theme — generated from {wallpaper}
-# Usage: source this file in scripts or shell config
-# e.g. source ~/.config/colorice/colors.sh
+# Scripts and shell config can source this file.
+# Usage: run "colorice --apply --dry-run" to see where it is rendered.
 
 export COLORICE_BACKGROUND="{background}"
 export COLORICE_FOREGROUND="{foreground}"

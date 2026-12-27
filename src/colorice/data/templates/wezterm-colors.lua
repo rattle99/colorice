@@ -1,7 +1,5 @@
 -- colorice theme — generated from {wallpaper}
--- Usage: in your wezterm.lua:
---   local colorice = require("colorice-colors")
---   config.colors = colorice.colors
+-- Usage: run "colorice --apply --dry-run" for the line that loads this file.
 
 local M = {{}}
 

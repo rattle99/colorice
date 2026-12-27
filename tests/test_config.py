@@ -1,41 +1,71 @@
 """Tests for TOML configuration loading."""
 
 import os
-import tempfile
+import re
 
-from colorice.config import ColoriceConfig, load_config
+import pytest
+
+from colorice.config import ColoriceConfig, Defaults, load_config
 
 
 def test_missing_config_returns_defaults():
-    """Non-existent config file should return default config."""
-    config = load_config("/tmp/nonexistent_colorice_config.toml")
+    """No config file at the default path should return default config."""
+    config = load_config()
     assert isinstance(config, ColoriceConfig)
     assert config.templates == []
 
 
-def test_load_minimal_config():
+@pytest.mark.parametrize(
+    ("text", "hint"),
+    [
+        (None, ""),
+        ("this is not valid toml [[[", ""),
+        ('[templates]\nname = "kitty"\ninput = "a"\noutput = "b"\n', "double brackets"),
+        ("templates = [1]\n", ""),
+        ("general = 1\n", ""),
+    ],
+    ids=[
+        "missing",
+        "invalid TOML",
+        "single-bracket templates",
+        "templates item",
+        "general",
+    ],
+)
+def test_unusable_explicit_config_raises(tmp_path, text, hint):
+    path = tmp_path / "config.toml"
+    if text is not None:
+        path.write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match=re.escape(str(path))) as error:
+        load_config(str(path))
+    assert hint in str(error.value)
+
+
+def test_load_minimal_config(tmp_path):
     """Config with just one template should load correctly."""
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".toml", delete=False) as f:
-        f.write("""
+    path = tmp_path / "config.toml"
+    path.write_text(
+        """
 [[templates]]
 name = "kitty"
 input = "kitty.conf"
 output = "~/.config/kitty/colors.conf"
-""")
-        f.flush()
-        config = load_config(f.name)
-
-    os.unlink(f.name)
+""",
+        encoding="utf-8",
+    )
+    config = load_config(str(path))
     assert len(config.templates) == 1
     assert config.templates[0].name == "kitty"
     assert config.templates[0].input == "kitty.conf"
     assert config.templates[0].hook is None
+    assert config.defaults == Defaults()
 
 
-def test_load_full_config():
+def test_load_full_config(tmp_path):
     """Config with all fields should load correctly."""
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".toml", delete=False) as f:
-        f.write("""
+    path = tmp_path / "config.toml"
+    path.write_text(
+        """
 [general]
 template_dir = "~/my-templates"
 
@@ -49,42 +79,126 @@ hook = "killall -USR1 kitty"
 name = "rofi"
 input = "rofi.rasi"
 output = "~/.config/rofi/colors.rasi"
-""")
-        f.flush()
-        config = load_config(f.name)
 
-    os.unlink(f.name)
+[hooks]
+zeta = "echo z"
+alpha = ""
+mid = "swww img {wallpaper}"
+
+[defaults]
+moods = ["warm", "cool"]
+min_contrast = 4.5
+
+[variables]
+font = "Monospace 10"
+""",
+        encoding="utf-8",
+    )
+    config = load_config(str(path))
     assert len(config.templates) == 2
     assert config.templates[0].hook == "killall -USR1 kitty"
     assert config.templates[1].hook is None
     assert config.template_dir == os.path.expanduser("~/my-templates")
+    assert list(config.hooks.items()) == [
+        ("zeta", "echo z"),
+        ("alpha", ""),
+        ("mid", "swww img {wallpaper}"),
+    ]
+    assert config.defaults == Defaults(moods=("warm", "cool"), min_contrast=4.5)
+    assert config.variables == {"font": "Monospace 10"}
 
 
-def test_path_expansion():
-    """~ in paths should be expanded."""
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".toml", delete=False) as f:
-        f.write("""
+@pytest.mark.parametrize(
+    ("line", "key"),
+    [
+        ("colors = 6", "colors"),
+        ('moods = "warm"', "moods"),
+        ('moods = ["warm", 1]', "moods"),
+        ("moods = []", "moods"),
+        ('min_contrast = "7"', "min_contrast"),
+        ("min_contrast = true", "min_contrast"),
+    ],
+    ids=[
+        "unknown key",
+        "moods string",
+        "moods non-string item",
+        "moods empty",
+        "min_contrast string",
+        "min_contrast boolean",
+    ],
+)
+def test_bad_defaults_raise(tmp_path, line, key):
+    path = tmp_path / "config.toml"
+    path.write_text(f"[defaults]\n{line}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=f"'{key}'"):
+        load_config(str(path))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "[hooks]\nkitty = 1\n",
+        '[[templates]]\nname = "kitty"\ninput = "a"\noutput = "b"\nhook = ["x"]\n',
+    ],
+    ids=["hooks table", "entry hook"],
+)
+def test_non_string_hook_raises(tmp_path, text):
+    path = tmp_path / "config.toml"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match="kitty"):
+        load_config(str(path))
+
+
+@pytest.mark.parametrize(
+    ("line", "name"),
+    [
+        ('color12 = "x"', "color12"),
+        ('wallpaper = "x"', "wallpaper"),
+        ('accent = "x"', "accent"),
+        ('"font.size" = "x"', "font.size"),
+        ('2x = "x"', "2x"),
+        ("font = 10", "font"),
+    ],
+    ids=["colour name", "wallpaper", "reserved role", "dot", "leading digit", "number"],
+)
+def test_bad_variables_raise(tmp_path, line, name):
+    path = tmp_path / "config.toml"
+    path.write_text(f"[variables]\n{line}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=re.escape(f"'{name}'")):
+        load_config(str(path))
+
+
+def test_path_expansion(tmp_path, monkeypatch):
+    """~, $VAR and ${VAR} expand in paths; a lone $ and hooks stay as written."""
+    monkeypatch.setenv("COLORICE_DIR", "themes")
+    path = tmp_path / "config.toml"
+    path.write_text(
+        """
+[general]
+template_dir = "~/$COLORICE_DIR"
+
 [[templates]]
 name = "test"
-input = "test.conf"
-output = "~/output/test.conf"
-""")
-        f.flush()
-        config = load_config(f.name)
+input = "${COLORICE_DIR}/test.conf"
+output = "~/output/$COLORICE_DIR-$.conf"
+hook = "echo $COLORICE_DIR"
+""",
+        encoding="utf-8",
+    )
+    config = load_config(str(path))
+    home = os.path.expanduser("~")
+    entry = config.templates[0]
+    assert config.template_dir == os.path.join(home, "themes")
+    assert entry.input == "themes/test.conf"
+    assert entry.output == os.path.join(home, "output", "themes-$.conf")
+    assert entry.hook == "echo $COLORICE_DIR"
 
-    os.unlink(f.name)
-    assert "~" not in config.templates[0].output
 
-
-def test_invalid_toml_raises():
-    """Malformed TOML should raise ValueError."""
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".toml", delete=False) as f:
-        f.write("this is not valid toml [[[")
-        f.flush()
-        try:
-            load_config(f.name)
-            assert False, "Should have raised ValueError"
-        except ValueError:
-            pass
-
-    os.unlink(f.name)
+def test_unset_variable_raises(tmp_path, monkeypatch):
+    monkeypatch.delenv("COLORICE_UNSET", raising=False)
+    path = tmp_path / "config.toml"
+    path.write_text('[general]\ntemplate_dir = "$COLORICE_UNSET/x"\n', encoding="utf-8")
+    with pytest.raises(ValueError) as error:
+        load_config(str(path))
+    assert "COLORICE_UNSET" in str(error.value)
+    assert "template_dir" in str(error.value)

@@ -1,6 +1,5 @@
 // colorice theme — generated from {wallpaper}
-// Usage: place this file in ~/.config/zellij/themes/
-// then add `theme "colorice"` to ~/.config/zellij/config.kdl
+// Usage: run "colorice --apply --dry-run" for the line that loads this file.
 
 themes {{
     colorice {{

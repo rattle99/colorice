@@ -1,11 +1,13 @@
 """Extraction cache — skip re-extraction for the same image + params."""
 
+import contextlib
 import hashlib
 import json
 import os
 
 import numpy as np
 
+from colorice.output import write_text
 from colorice.paths import cache_dir
 
 
@@ -28,7 +30,7 @@ def load_cached(key: str) -> list[np.ndarray] | None:
     if not os.path.isfile(path):
         return None
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             data = json.load(f)
         return [np.array(c) for c in data]
     except (json.JSONDecodeError, ValueError, KeyError):
@@ -36,12 +38,12 @@ def load_cached(key: str) -> list[np.ndarray] | None:
 
 
 def save_cache(key: str, colors: list[np.ndarray]) -> None:
-    """Save extraction result to cache."""
-    path = _cache_path(key)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    """Save extraction result to cache; a write that fails is ignored."""
     data = [c.tolist() for c in colors]
-    with open(path, "w") as f:
-        json.dump(data, f)
+    # The cache only saves time on the next run, so a cache folder that cannot
+    # be written must not stop this run after its extraction.
+    with contextlib.suppress(OSError):
+        write_text(_cache_path(key), json.dumps(data))
 
 
 def get_cache_key(

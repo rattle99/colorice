@@ -11,9 +11,14 @@ def _xdg_dir(env_var: str, default_suffix: str) -> str:
     return os.path.join(os.path.expanduser("~"), default_suffix)
 
 
+def config_home() -> str:
+    """$XDG_CONFIG_HOME, else ~/.config: the folder that holds each app's config folder."""
+    return _xdg_dir("XDG_CONFIG_HOME", ".config")
+
+
 def config_dir() -> str:
     """$XDG_CONFIG_HOME/colorice — user-editable config and templates."""
-    return os.path.join(_xdg_dir("XDG_CONFIG_HOME", ".config"), "colorice")
+    return os.path.join(config_home(), "colorice")
 
 
 def data_dir() -> str:
@@ -39,3 +44,11 @@ def default_template_dir() -> str:
 def default_output_path() -> str:
     """Default colors.json output location."""
     return os.path.join(data_dir(), "colors.json")
+
+
+def tilde(path: str) -> str:
+    """path with the home folder written as ~, when path lies inside it."""
+    home = os.path.expanduser("~").rstrip(os.sep)
+    if path == home or path.startswith(home + os.sep):
+        return "~" + path[len(home) :]
+    return path

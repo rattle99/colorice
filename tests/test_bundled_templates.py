@@ -2,23 +2,30 @@
 
 Every template renders all of its placeholders. The Hyprland and Waybar colour
 files bind each scheme name to its own colour, in a form the program reads. The
-bundled config names only templates that exist, and none of its entries is active.
+colours-only dunst, cava and picom files set nothing but colours, quoted the way
+each program needs. A wallpaper path that holds */ cannot end a comment early in
+the rofi and waybar files. The bundled config names only templates that exist,
+none of its entries is active, its hooks are the ten reload hooks, in order, and
+README.md shows each of their lines as written.
 """
 
 import importlib.resources
+import itertools
 import re
 import tomllib
+from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
 from colorice.scheme import ColorScheme
+from colorice.templates.manifest import packaged_templates
 from colorice.templates.pywal_compat import render
 
-_TEMPLATES = importlib.resources.files("colorice.data.templates")
-_TEMPLATE_NAMES = sorted(
-    entry.name for entry in _TEMPLATES.iterdir() if entry.is_file()
-)
+_TEMPLATE_NAMES = sorted(packaged_templates())
 _CONFIG = importlib.resources.files("colorice.data").joinpath("config.toml")
+# The repository's README, which the sdist also ships beside tests/.
+_README = Path(__file__).resolve().parent.parent / "README.md"
 
 # Only names the engine knows count: rendered Lua, CSS and KDL keep plain braces.
 # Anything may follow the name, so a mistyped modifier is caught as well.
@@ -34,7 +41,7 @@ _CONFIG_INPUT_RE = re.compile(
 
 def _render_bundled(scheme: ColorScheme, name: str) -> str:
     """Render the bundled template called name with scheme."""
-    return render(scheme, _TEMPLATES.joinpath(name).read_text(encoding="utf-8"))
+    return render(scheme, packaged_templates()[name].read_text(encoding="utf-8"))
 
 
 def _leftover_placeholders(text: str) -> list[str]:
@@ -72,10 +79,72 @@ def test_color_file_binds_each_name_to_its_color(
     assert sorted(re.findall(entry_re, text, re.MULTILINE)) == expected
 
 
+_DOUBLE_QUOTED_COLOR = r'"#[0-9a-f]{6}"'
+_SINGLE_QUOTED_COLOR = r"'#[0-9a-f]{6}'"
+_CAVA_COLOR_KEYS = ("background", "foreground") + tuple(
+    f"gradient_color_{i}" for i in range(1, 9)
+)
+
+
+# allowed maps each key the file may set to a pattern for its value. A colour is
+# quoted because # starts a comment in dunst and picom; cava wants single quotes.
+@pytest.mark.parametrize(
+    ("name", "allowed"),
+    [
+        (
+            "dunst-colors.conf",
+            dict.fromkeys(
+                ("frame_color", "background", "foreground"), _DOUBLE_QUOTED_COLOR
+            ),
+        ),
+        (
+            "cava-theme",
+            dict.fromkeys(_CAVA_COLOR_KEYS, _SINGLE_QUOTED_COLOR) | {"gradient": "1"},
+        ),
+        ("picom-colors.conf", {"shadow-color": _DOUBLE_QUOTED_COLOR + ";"}),
+    ],
+    ids=["dunst-colors.conf", "cava-theme", "picom-colors.conf"],
+)
+def test_colors_only_file_sets_only_colors(sample_scheme, name, allowed):
+    lines = _render_bundled(sample_scheme, name).splitlines()
+    settings = [
+        line.partition("=")
+        for line in map(str.strip, lines)
+        if line and not line.startswith(("#", "["))
+    ]
+    assert settings
+    for key, _, value in settings:
+        key, value = key.strip(), value.strip()
+        assert key in allowed, f"{name} sets {key!r}"
+        assert re.fullmatch(allowed[key], value), f"{name}: {key} = {value}"
+
+
 def test_hyprland_lua_returns_one_table(sample_scheme):
     text = _render_bundled(sample_scheme, "hyprland-colors.lua")
     assert len(re.findall(r"^return \{", text, re.MULTILINE)) == 1
     assert text.count("{") == text.count("}")
+
+
+# A folder name may hold */, which ends a block comment early. comment_re finds
+# comments the way the format's parser does: the first opener wins, and a block
+# comment ends at the first */. CSS has no line comment, so only the rofi file
+# can name the wallpaper.
+@pytest.mark.parametrize(
+    ("name", "comment_re", "names_wallpaper"),
+    [
+        ("rofi-colors.rasi", r"//[^\n]*|/\*.*?\*/", True),
+        ("waybar-colors.css", r"/\*.*?\*/", False),
+    ],
+    ids=["rofi-colors.rasi", "waybar-colors.css"],
+)
+def test_wallpaper_path_cannot_end_a_comment(
+    sample_scheme, name, comment_re, names_wallpaper
+):
+    starred = replace(sample_scheme, wallpaper="/walls/pics*/a.png")
+    renders = [_render_bundled(scheme, name) for scheme in (sample_scheme, starred)]
+    plain, tricky = (re.sub(comment_re, "", text, flags=re.DOTALL) for text in renders)
+    assert plain == tricky
+    assert (starred.wallpaper in renders[1]) is names_wallpaper
 
 
 # Waybar is GTK 3, whose CSS has @define-color but no custom properties or :root.
@@ -85,14 +154,62 @@ def test_waybar_colors_have_no_custom_properties(sample_scheme):
     assert ":root" not in text
 
 
+def _starter_config() -> dict:
+    """The bundled config.toml, parsed."""
+    return tomllib.loads(_CONFIG.read_text(encoding="utf-8"))
+
+
+def _hooks_table_lines(text: str) -> list[str]:
+    """The active lines of the [hooks] table in TOML text, as written."""
+    lines = text.splitlines()
+    table = itertools.takewhile(
+        lambda line: not line.lstrip().startswith("["),
+        lines[lines.index("[hooks]") + 1 :],
+    )
+    return [
+        line for line in table if line.strip() and not line.lstrip().startswith("#")
+    ]
+
+
 def test_config_inputs_exist_in_templates():
-    text = _CONFIG.read_text(encoding="utf-8")
-    inputs = _CONFIG_INPUT_RE.findall(text)
+    inputs = _CONFIG_INPUT_RE.findall(_CONFIG.read_text(encoding="utf-8"))
     assert inputs
     missing = sorted(set(inputs) - set(_TEMPLATE_NAMES))
     assert not missing, f"config.toml names missing templates: {missing}"
-    # Users opt in to each template, so the starter config renders none.
-    assert "templates" not in tomllib.loads(text), "config.toml has an active entry"
+
+
+# --apply needs no entry, so the starter config only shows commented examples.
+def test_config_has_no_active_entry():
+    assert "templates" not in _starter_config(), "config.toml has an active entry"
+
+
+def test_config_hooks_are_the_ten_reload_hooks():
+    assert list(_starter_config()["hooks"]) == [
+        "kitty",
+        "hyprland",
+        "i3",
+        "sway",
+        "waybar",
+        "polybar",
+        "picom",
+        "dunst",
+        "mako",
+        "cava",
+    ]
+    # pkill -q reads the next word as a value to send, so it stops nothing.
+    assert "pkill -q" not in _CONFIG.read_text(encoding="utf-8")
+
+
+# The README shows the starter hooks for people whose config.toml predates them.
+def test_readme_shows_every_starter_hook():
+    if not _README.is_file():
+        pytest.skip(f"no README.md at {_README} in this layout")
+    lines = _hooks_table_lines(_CONFIG.read_text(encoding="utf-8"))
+    # One line per hook, so every hook takes part in the comparison.
+    assert len(lines) == len(_starter_config()["hooks"])
+    readme = set(_README.read_text(encoding="utf-8").splitlines())
+    missing = [line for line in lines if line not in readme]
+    assert not missing, f"README.md lacks these starter hook lines: {missing}"
 
 
 def test_leftover_detector():

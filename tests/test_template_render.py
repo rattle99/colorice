@@ -1,5 +1,9 @@
 """Tests for template rendering."""
 
+import re
+
+import pytest
+
 from colorice.templates.pywal_compat import render
 
 
@@ -22,6 +26,38 @@ def test_escaped_braces_become_literal(sample_scheme):
 def test_unknown_placeholder_unchanged(sample_scheme):
     result = render(sample_scheme, "{unknown_var}")
     assert result == "{unknown_var}"
+
+
+def test_user_variable(sample_scheme):
+    user = {"font": "Monospace 10", "color16": "#ff0000"}
+    modified = "{font.strip} {color16.lighten_10} {color16.alpha_50}"
+    result = render(sample_scheme, "{font} " + modified, user)
+    assert result == "Monospace 10 " + modified
+
+
+# The expected side is rendered too, so the lighten row compares with the
+# engine's own lightened colour rather than a fixed floating-point result.
+@pytest.mark.parametrize(
+    ("template", "expected"),
+    [
+        ("{color0.alpha_0}", "#19172400"),
+        ("{color0.alpha_50}", "#19172480"),
+        ("{color0.alpha_80}", "#191724cc"),
+        ("{color0.alpha_100}", "#191724ff"),
+        ("{color4.lighten_10.alpha_50}", "{color4.lighten_10}80"),
+        ("{color0.alpha_80.strip}", "191724cc"),
+        ("{color10.alpha_50}", "#27ae6080"),
+        ("{background.alpha_50}", "#19172480"),
+    ],
+    ids=["0", "50", "80", "100", "after lighten", "strip", "color10", "background"],
+)
+def test_alpha_modifier(sample_scheme, template, expected):
+    assert render(sample_scheme, template) == render(sample_scheme, expected)
+
+
+def test_alpha_above_100_raises(sample_scheme):
+    with pytest.raises(ValueError, match=re.escape("{color0.alpha_101}")):
+        render(sample_scheme, "{color0.alpha_101}")
 
 
 def test_color10_not_clobbered_by_color1(sample_scheme):
