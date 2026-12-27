@@ -1,17 +1,17 @@
 """Template application orchestrator.
 
-Renders every bundled colours template into the rendered folder, then each
-configured [[templates]] entry to its own output, and once everything is
-written hands the hooks to colorice.hooks. A template that cannot be found,
-read, rendered or written is reported and skipped. For each installed app whose
-file this run created, it prints the line that loads the file; a dry run prints
-every app's line.
+Renders every bundled colours template into its app's own config folder when
+that folder exists, then each configured [[templates]] entry to its own output,
+and once everything is written hands the hooks to colorice.hooks. A bundled
+template that an entry renders is left to the entry. A template that cannot be
+found, read, rendered or written is reported and skipped. For each app whose
+file this run created, it prints the line that loads the file; a dry run lists
+every bundled template, where it would go and its line.
 """
 
 import os
-import shutil
 import sys
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from importlib.resources.abc import Traversable
 from pathlib import Path
@@ -20,10 +20,11 @@ from colorice import hooks
 from colorice.config import ColoriceConfig, TemplateMapping
 from colorice.messages import kept_backup, status, warn
 from colorice.output import WriteResult, write_text
-from colorice.paths import rendered_dir
+from colorice.paths import tilde
 from colorice.scheme import ColorScheme
 from colorice.templates.manifest import (
     BUNDLED_TEMPLATES,
+    Base,
     BundledTemplate,
     packaged_templates,
 )
@@ -90,13 +91,23 @@ def apply_all_templates(
 def _render_bundled(
     scheme: ColorScheme, config: ColoriceConfig, dry_run: bool, quiet: bool
 ) -> list[str]:
-    """Render every manifest row into the rendered folder."""
-    root = rendered_dir()
+    """Render each manifest row into the first of its folders that exists.
+
+    A row is left out when none of its folders exists, or when an entry
+    renders its template. A dry run lists every row and writes nothing.
+    """
+    entries = _entry_names(config.templates)
     written: list[str] = []
-    created: list[BundledTemplate] = []
+    created: list[tuple[BundledTemplate, str]] = []
     for row in BUNDLED_TEMPLATES:
+        entry = entries.get(row.template)
+        folder = None if entry is not None else _existing_folder(row)
+        if folder is None:
+            if dry_run and not quiet:
+                print(_skipped_line(row, entry))
+            continue
         mapping = TemplateMapping(
-            name=row.template, input=row.template, output=row.path(root)
+            name=row.template, input=row.template, output=row.path(folder)
         )
         rendered = _render(scheme, mapping, config)
         if rendered is None:
@@ -104,38 +115,64 @@ def _render_bundled(
         text, user_copy = rendered
         if dry_run:
             if not quiet:
-                _print_dry_run(row, root, user_copy)
+                _print_dry_run(row, folder, user_copy)
             continue
         result = _write(mapping, text, quiet)
         if result is not None:
             written.append(mapping.output)
             if result.created:
-                created.append(row)
+                created.append((row, folder))
     if not dry_run:
-        status(f"Rendered {len(written)} templates to {root}", quiet)
+        status(f"Rendered {len(written)} templates", quiet)
         if not quiet:
-            _print_load_lines(_load_lines(_installed(created), root))
+            _print_load_lines(_load_lines(_with_lines(created)))
     return written
 
 
-def _print_dry_run(row: BundledTemplate, root: str, user_copy: bool) -> None:
-    """Print the row's destination and, beneath it, the line that loads it."""
+def _entry_names(entries: Sequence[TemplateMapping]) -> dict[str, str]:
+    """Each entry's input, with the name of the first entry that renders it."""
+    # Reversed, so an earlier entry with the same input overwrites a later one.
+    return {entry.input: entry.name for entry in reversed(entries)}
+
+
+def _existing_folder(row: BundledTemplate) -> str | None:
+    """The first of the row's folders that exists, or None when none does."""
+    for folder in row.folders:
+        path = folder.path()
+        # Writing creates colorice's own data folder; an app's folder never is.
+        if folder.base is Base.DATA or os.path.isdir(path):
+            return path
+    return None
+
+
+def _skipped_line(row: BundledTemplate, entry: str | None) -> str:
+    """The dry-run line for a row that is not rendered, saying why."""
+    if entry is not None:
+        return f'  [dry-run] {row.template} skipped: rendered by your entry "{entry}"'
+    first = tilde(row.folders[0].path())
+    return f"  [dry-run] {row.template} skipped: no folder {first}"
+
+
+def _print_dry_run(row: BundledTemplate, folder: str, user_copy: bool) -> None:
+    """Print where the row's file would go and, beneath it, the line that loads it."""
     mark = " (your copy)" if user_copy else ""
-    print(f"  [dry-run] {row.template} -> {row.path(root)}{mark}")
-    line = row.load_line(root)
+    print(f"  [dry-run] {row.template} -> {tilde(row.path(folder))}{mark}")
+    line = row.load_line(folder)
     if line is not None:
         print(f"    {line}")
 
 
-def _installed(rows: Iterable[BundledTemplate]) -> list[BundledTemplate]:
-    """The rows whose program is on PATH."""
-    return [row for row in rows if row.program and shutil.which(row.program)]
+def _with_lines(
+    created: Sequence[tuple[BundledTemplate, str]],
+) -> list[tuple[BundledTemplate, str]]:
+    """The created rows, with their folders, that name an app and a line to add."""
+    return [(row, folder) for row, folder in created if row.app and row.line]
 
 
-def _load_lines(rows: Sequence[BundledTemplate], root: str) -> list[str]:
-    """Each installed row's program and line, the programs padded to one column."""
-    width = max((len(row.program) for row in rows), default=0)
-    return [f"{row.program:<{width}}  {row.load_line(root)}" for row in rows]
+def _load_lines(rows: Sequence[tuple[BundledTemplate, str]]) -> list[str]:
+    """Each row's app and line, the apps padded to one column."""
+    width = max((len(row.app) for row, _ in rows), default=0)
+    return [f"{row.app:<{width}}  {row.load_line(folder)}" for row, folder in rows]
 
 
 def _print_load_lines(lines: Sequence[str]) -> None:

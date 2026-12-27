@@ -4,7 +4,6 @@ import pytest
 
 from colorice.config import ColoriceConfig, TemplateMapping
 from colorice.templates.applicator import apply_all_templates
-from colorice.templates.manifest import BUNDLED_TEMPLATES
 
 
 @pytest.mark.parametrize(
@@ -30,6 +29,6 @@ def test_bad_entry_warns_and_run_continues(
         ],
     )
     written = apply_all_templates(sample_scheme, config, quiet=True)
-    assert len(written) == len(BUNDLED_TEMPLATES) + 1
     assert written[-1] == good
+    assert str(tmp_path / output) not in written
     assert len(capsys.readouterr().err.splitlines()) == 1

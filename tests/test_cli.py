@@ -18,11 +18,11 @@ from colorice.config import load_starter_config, starter_config
 from colorice.paths import (
     cache_dir,
     config_dir,
+    config_home,
     data_dir,
     default_config_path,
     default_output_path,
     default_template_dir,
-    rendered_dir,
 )
 from colorice.scheme import ColorScheme
 from colorice.templates.manifest import BUNDLED_TEMPLATES, packaged_templates
@@ -35,7 +35,7 @@ def saved_scheme(sample_scheme):
     return sample_scheme
 
 
-def _contents(folder: str) -> list[str]:
+def _contents(folder: str | Path) -> list[str]:
     return sorted(os.listdir(folder)) if os.path.isdir(folder) else []
 
 
@@ -51,6 +51,13 @@ def _write_config(text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
+def _app_folder(name: str) -> Path:
+    """Make an app's folder under the config home, as installing the app would."""
+    folder = Path(config_home(), name)
+    folder.mkdir(parents=True)
+    return folder
+
+
 @pytest.mark.parametrize("pass_folder", [False, True], ids=["image", "folder"])
 def test_image_run_writes_scheme(image, tmp_path, pass_folder):
     folder = tmp_path / "wallpapers"
@@ -61,7 +68,7 @@ def test_image_run_writes_scheme(image, tmp_path, pass_folder):
     scheme = json.loads(output.read_text(encoding="utf-8"))
     assert scheme["wallpaper"] == os.path.abspath(wallpaper)
     assert list(scheme["colors"]) == [f"color{i}" for i in range(16)]
-    assert not os.path.exists(rendered_dir())
+    assert not os.path.exists(os.path.join(data_dir(), "colors.sh"))
 
 
 def test_folder_run_avoids_saved_wallpaper(
@@ -153,7 +160,10 @@ def test_usage_error_exits_with_2(image, flags):
     ("flags", "data_contents"),
     [
         ([], ["colors.json"]),
-        (["--apply", "--no-hooks"], ["colors.json", "rendered"]),
+        (
+            ["--apply", "--no-hooks"],
+            ["colors.Xresources", "colors.json", "colors.sh"],
+        ),
         (["--dry-run"], []),
     ],
     ids=["alone", "apply", "dry run"],
@@ -197,7 +207,11 @@ def test_defaults_moods_unless_flag_given(image, tmp_path, flags, mood):
     ("flags", "config_contents", "data_contents"),
     [
         (["-q"], [], []),
-        (["--no-preview", "--apply", "--no-hooks"], ["config.toml"], ["rendered"]),
+        (
+            ["--no-preview", "--apply", "--no-hooks"],
+            ["config.toml"],
+            ["colors.Xresources", "colors.sh"],
+        ),
     ],
     ids=["quiet", "apply"],
 )
@@ -208,70 +222,104 @@ def test_json_is_all_of_stdout(image, capsys, flags, config_contents, data_conte
     assert _contents(data_dir()) == data_contents
 
 
-def test_apply_renders_saved_scheme_and_user_copy(saved_scheme, capsys):
+def test_apply_writes_into_existing_app_folders(saved_scheme, capsys):
+    kitty = _app_folder("kitty")
+    nvim = _app_folder("nvim")
     _write_user_template("kitty.conf", "mine {background}\n")
     main(["--apply", "--no-hooks"])
     out, err = capsys.readouterr()
-    root = Path(rendered_dir())
     assert out == ""
-    assert f"  Rendered {len(BUNDLED_TEMPLATES)} templates to {root}" in err
-    files = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
-    assert files == {row.rendered for row in BUNDLED_TEMPLATES}
-    kitty = (root / "kitty.conf").read_text(encoding="utf-8")
-    assert kitty == f"mine {saved_scheme.background}\n"
-    assert saved_scheme.background in (root / "colors.sh").read_text(encoding="utf-8")
+    assert "  Rendered 4 templates\n" in err
+    rendered = (kitty / "colorice.conf").read_text(encoding="utf-8")
+    assert rendered == f"mine {saved_scheme.background}\n"
+    assert _contents(nvim / "colors") == ["colorice.lua"]
+    sh = Path(data_dir(), "colors.sh").read_text(encoding="utf-8")
+    assert saved_scheme.background in sh
+    assert _contents(data_dir()) == [
+        "backups",
+        "colors.Xresources",
+        "colors.json",
+        "colors.sh",
+    ]
+    # An app without a folder gets nothing, and no folder is made for it.
+    assert _contents(config_home()) == ["colorice", "kitty", "nvim"]
+    assert _contents(Path.home()) == [".config", ".local"]
 
 
-def test_apply_fills_variables(saved_scheme, tmp_path):
-    """A [variables] value reaches the bundled row and the entry that use it."""
+_VIM_FILES = ["autoload/airline/themes/colorice.vim", "colors/colorice.vim"]
+
+
+@pytest.mark.parametrize(
+    ("folders", "target", "files"),
+    [
+        ([".vim"], ".vim", _VIM_FILES),
+        ([".config/vim"], ".config/vim", _VIM_FILES),
+        ([".vim", ".config/vim"], ".vim", _VIM_FILES),
+        ([".config/dunst"], ".config/dunst", ["dunstrc.d/99-colorice.conf"]),
+    ],
+    ids=["vim in home", "vim in config home", "vim in both", "dunst"],
+)
+def test_files_go_into_the_first_existing_folder(saved_scheme, folders, target, files):
+    home = Path.home()
+    for folder in folders:
+        (home / folder).mkdir(parents=True)
+    main(["--apply", "--no-hooks"])
+    written = sorted(
+        path.relative_to(home).as_posix()
+        for folder in folders
+        for path in (home / folder).rglob("*")
+        if path.is_file()
+    )
+    assert written == [f"{target}/{name}" for name in files]
+
+
+def test_entry_takes_the_place_of_its_bundled_row(saved_scheme, tmp_path, capsys):
+    """The entry is written and the row is not; [variables] reach rows and entries."""
+    kitty = _app_folder("kitty")
     _write_user_template("kitty.conf", "font {font}\n")
+    _write_user_template("colors.sh", "font {font}\n")
     output = tmp_path / "kitty.conf"
     _write_config(
         '[variables]\nfont = "Monospace 10"\n'
-        '[[templates]]\nname = "kitty"\ninput = "kitty.conf"\n'
+        '[[templates]]\nname = "my-kitty"\ninput = "kitty.conf"\n'
         f"output = {json.dumps(str(output))}\n"
     )
+    main(["--apply", "--no-hooks", "--dry-run"])
+    out = capsys.readouterr().out.splitlines()
+    [row] = [line for line in out if line.startswith("  [dry-run] kitty.conf ")]
+    assert "my-kitty" in row
     main(["--apply", "--no-hooks"])
-    for path in (output, Path(rendered_dir(), "kitty.conf")):
+    for path in (output, Path(data_dir(), "colors.sh")):
         assert path.read_text(encoding="utf-8") == "font Monospace 10\n"
+    assert _contents(kitty) == []
 
 
-def test_dry_run_writes_nothing_and_marks_user_copy(image, capsys):
+def test_dry_run_lists_every_row_and_writes_nothing(image, capsys):
+    kitty = _app_folder("kitty")
     _write_user_template("kitty.conf", "mine\n")
     main([str(image), "--no-preview", "--dry-run", "--no-hooks"])
-    folder = rendered_dir()
-    expected = []
-    for row in BUNDLED_TEMPLATES:
-        mark = " (your copy)" if row.template == "kitty.conf" else ""
-        expected.append(f"  [dry-run] {row.template} -> {row.path(folder)}{mark}")
-        if row.line is not None:
-            expected.append(f"    {row.load_line(folder)}")
-    assert capsys.readouterr().out.splitlines() == expected
+    out = capsys.readouterr().out.splitlines()
+    rows = {line.split()[1]: line for line in out if line.startswith("  [dry-run] ")}
+    assert list(rows) == [row.template for row in BUNDLED_TEMPLATES]
+    assert "kitty/colorice.conf" in rows["kitty.conf"]
+    assert rows["kitty.conf"].endswith(" (your copy)")
+    assert out[out.index(rows["kitty.conf"]) + 1] == "    include colorice.conf"
+    assert "~/.config/foot" in rows["foot.ini"]
+    assert "colorice.ini" not in rows["foot.ini"]
+    assert _contents(kitty) == []
     assert _contents(data_dir()) == []
 
 
-def test_first_apply_prints_lines_for_installed_apps(
-    saved_scheme, tmp_path, monkeypatch, capsys
-):
-    programs = tmp_path / "bin"
-    programs.mkdir()
-    (programs / "kitty").touch()
-    (programs / "kitty").chmod(0o755)
-    monkeypatch.setenv("PATH", str(programs))
-    root = rendered_dir()
-    kitty = f"include {os.path.join(root, 'kitty.conf')}"
-    foot = f"include={os.path.join(root, 'foot.ini')}"
+def test_first_apply_prints_lines_for_created_files(saved_scheme, capsys):
+    _app_folder("kitty")
     main(["--apply", "--no-hooks"])
     first = capsys.readouterr().err
     main(["--apply", "--no-hooks"])
     second = capsys.readouterr().err
-    main(["--apply", "--no-hooks", "--dry-run"])
-    dry_run = capsys.readouterr().out
-    assert kitty in first
-    assert foot not in first
-    assert kitty not in second
-    assert kitty in dry_run
-    assert foot in dry_run
+    assert first.count("include colorice.conf") == 1
+    # The data folder's files belong to no app, so they get no line here.
+    assert "xrdb" not in first
+    assert "include colorice.conf" not in second
 
 
 def test_init_marks_only_changed_copies(capsys):
