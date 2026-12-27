@@ -1,5 +1,6 @@
 """Extraction cache — skip re-extraction for the same image + params."""
 
+import contextlib
 import hashlib
 import json
 import os
@@ -37,9 +38,12 @@ def load_cached(key: str) -> list[np.ndarray] | None:
 
 
 def save_cache(key: str, colors: list[np.ndarray]) -> None:
-    """Save extraction result to cache."""
+    """Save extraction result to cache; a write that fails is ignored."""
     data = [c.tolist() for c in colors]
-    write_text(_cache_path(key), json.dumps(data))
+    # The cache only saves time on the next run, so a cache folder that cannot
+    # be written must not stop this run after its extraction.
+    with contextlib.suppress(OSError):
+        write_text(_cache_path(key), json.dumps(data))
 
 
 def get_cache_key(

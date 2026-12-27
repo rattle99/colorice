@@ -1,6 +1,7 @@
 """The command line run in process."""
 
 import dataclasses
+import io
 import json
 import os
 import random
@@ -56,6 +57,15 @@ def _app_folder(name: str) -> Path:
     folder = Path(config_home(), name)
     folder.mkdir(parents=True)
     return folder
+
+
+def _exit_code(argv: list[str]) -> int | str | None:
+    """The code main exits with for argv; 0 when it returns."""
+    try:
+        main(argv)
+    except SystemExit as e:
+        return e.code
+    return 0
 
 
 @pytest.mark.parametrize("pass_folder", [False, True], ids=["image", "folder"])
@@ -125,6 +135,31 @@ def test_bad_input_exits_cleanly(
 
 
 @pytest.mark.parametrize(
+    ("output", "cache_home", "fails"),
+    [("file/colors.json", None, True), ("colors.json", "file", False)],
+    ids=["-o under a file", "cache home is a file"],
+)
+def test_unwritable_path(
+    image, tmp_path, monkeypatch, capsys, output, cache_home, fails
+):
+    """An -o path that cannot be written is an error; a cache that cannot is ignored."""
+    (tmp_path / "file").write_text("")
+    if cache_home is not None:
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / cache_home))
+    assert _exit_code([str(image), "-q", "-o", str(tmp_path / output)]) == int(fails)
+    assert capsys.readouterr().err.startswith("Error:") is fails
+    assert (tmp_path / output).is_file() is not fails
+
+
+def test_ctrl_c_exits_with_130(image, monkeypatch):
+    def interrupt(schemes):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("colorice.display.interactive_select", interrupt)
+    assert _exit_code([str(image)]) == 130
+
+
+@pytest.mark.parametrize(
     "spoil",
     [
         lambda data: data["colors"].update(color3=123),
@@ -169,11 +204,12 @@ def test_usage_error_exits_with_2(image, flags):
     ids=["alone", "apply", "dry run"],
 )
 def test_scheme_file_is_saved_then_applied(
-    sample_scheme, tmp_path, flags, data_contents
+    sample_scheme, tmp_path, capsys, flags, data_contents
 ):
     liked = tmp_path / "liked.json"
     liked.write_text(json.dumps(sample_scheme.to_json()), encoding="utf-8")
     main(["--scheme", str(liked), *flags])
+    assert not capsys.readouterr().err.startswith("\n")
     assert _contents(data_dir()) == data_contents
     if data_contents:
         assert ColorScheme.load(default_output_path()) == sample_scheme
@@ -187,8 +223,20 @@ def test_scheme_file_to_stdout_saves_nothing(
     # The home folder is in tmp_path too, so a file written anywhere would show here.
     monkeypatch.chdir(tmp_path)
     main(["--scheme", str(liked), "-o", "-"])
-    assert json.loads(capsys.readouterr().out) == sample_scheme.to_json()
+    out, err = capsys.readouterr()
+    assert json.loads(out) == sample_scheme.to_json()
+    assert "Scheme written" not in err
     assert os.listdir(tmp_path) == ["liked.json"]
+
+
+def test_tilde_in_output_is_the_home_folder(image, tmp_path, monkeypatch, capsys):
+    # A run that left ~ alone would make a folder named ~ here, not in the repository.
+    monkeypatch.chdir(tmp_path)
+    main([str(image), "-q", "--output=~/x.json"])
+    saved = Path.home() / "x.json"
+    assert saved.is_file()
+    main(["--dry-run", "--output=~/x.json"])
+    assert str(saved) in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
@@ -355,6 +403,16 @@ def test_init_marks_only_changed_copies(capsys):
     ]
     kitty = Path(default_template_dir(), "kitty.conf").read_text(encoding="utf-8")
     assert kitty == "mine\n"
+
+
+def test_init_force_without_answer_changes_nothing(monkeypatch, capsys):
+    main(["--init"])
+    _write_config("mine\n")
+    # End of file at once, as from an empty pipe: input() raises EOFError.
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    main(["--init", "--force"])
+    assert Path(default_config_path()).read_text(encoding="utf-8") == "mine\n"
+    assert "Aborted." in capsys.readouterr().out.splitlines()
 
 
 def test_first_apply_creates_starter_config(saved_scheme, hook_recorder, capsys):

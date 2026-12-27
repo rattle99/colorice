@@ -25,6 +25,10 @@ from colorice.paths import (
 from colorice.picker import pick_image
 from colorice.scheme import ColorScheme
 
+# A shell gives a command ended by a fatal signal the status 128 + its number;
+# SIGINT, sent by Ctrl-C, is 2.
+_INTERRUPTED_STATUS = 130
+
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -48,15 +52,19 @@ def _add_scheme_arguments(parser: argparse.ArgumentParser) -> None:
         help="Path to wallpaper image (PNG, JPG, WEBP), or a folder to pick a random "
         "image from",
     )
+    # The shell leaves ~ alone in --output=~/x.json, so these two paths are
+    # expanded here, once; "-" stays "-".
     parser.add_argument(
         "-o",
         "--output",
         default=default_output_path(),
+        type=os.path.expanduser,
         help=f"Output JSON path (default: {default_output_path()})",
     )
     parser.add_argument(
         "--scheme",
         metavar="FILE",
+        type=os.path.expanduser,
         help="Use the scheme in FILE, such as a copy of colors.json or a pywal "
         "colors.json, instead of an image",
     )
@@ -160,6 +168,17 @@ def _add_exit_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
+    """Run the command line; Ctrl-C exits with status 130 and no traceback."""
+    try:
+        _run(argv)
+    except KeyboardInterrupt:
+        # Only a line break, so the shell prompt starts on a new line.
+        print(file=sys.stderr)
+        sys.exit(_INTERRUPTED_STATUS)
+
+
+def _run(argv: list[str] | None) -> None:
+    """Parse argv and run the mode it asks for."""
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.list_moods:
@@ -202,8 +221,13 @@ def _init(force: bool, quiet: bool) -> None:
             "This will overwrite your config.toml and all templates in "
             f"{template_dir} with the bundled defaults."
         )
-        answer = input("Continue? [y/N] ").strip().lower()
-        if answer != "y":
+        try:
+            answer = input("Continue? [y/N] ")
+        except EOFError:
+            # No answer counts as no; end the question's line before "Aborted.".
+            print()
+            answer = ""
+        if answer.strip().lower() != "y":
             print("Aborted.")
             return
     install_default_config(default_config_path(), quiet=quiet, force=force)
@@ -235,11 +259,10 @@ def _use_scheme_file(args: argparse.Namespace) -> ColorScheme:
 
 def _saved_scheme(args: argparse.Namespace) -> ColorScheme:
     """The scheme saved at the -o path; exits when there is none."""
-    output_path = os.path.expanduser(args.output)
-    if not os.path.isfile(output_path):
-        fail(f"No scheme found at {output_path}. Generate one first.")
-    scheme = _load_scheme(output_path)
-    status(f"Loaded scheme from {output_path}", args.quiet)
+    if not os.path.isfile(args.output):
+        fail(f"No scheme found at {args.output}. Generate one first.")
+    scheme = _load_scheme(args.output)
+    status(f"Loaded scheme from {args.output}", args.quiet)
     return scheme
 
 
@@ -261,7 +284,8 @@ def _run_image(
 
         for warning in validate_palette(selected.colors):
             print(warning, file=sys.stderr)
-    _save(selected, args)
+    # Lines about the extraction came first, so an empty line sets this one apart.
+    _save(selected, args, blank_before=True)
     return selected
 
 
@@ -337,13 +361,21 @@ def _load_scheme(path: str) -> ColorScheme:
         fail(str(e))
 
 
-def _save(scheme: ColorScheme, args: argparse.Namespace) -> None:
-    """Save scheme at the -o path, unless --dry-run."""
+def _save(
+    scheme: ColorScheme, args: argparse.Namespace, *, blank_before: bool = False
+) -> None:
+    """Save scheme at the -o path, unless --dry-run; exits when it cannot be written."""
     if args.dry_run:
         return
-    result = scheme.write(args.output)
-    status(f"Scheme written to {args.output}", args.quiet, blank_before=True)
-    if result is not None and result.backup is not None:
+    try:
+        result = scheme.write(args.output)
+    except OSError as e:
+        fail(f"Cannot write {args.output}: {e.strerror}")
+    if result is None:
+        # The JSON went to stdout: there is no file to name.
+        return
+    status(f"Scheme written to {args.output}", args.quiet, blank_before=blank_before)
+    if result.backup is not None:
         kept_backup(args.output, result.backup, args.quiet)
 
 
