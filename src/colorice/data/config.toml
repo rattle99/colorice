@@ -1,10 +1,16 @@
 # colorice configuration
 #
-# `colorice <image> --apply` renders every bundled template into
-# ~/.local/share/colorice/rendered/, then runs the hooks at the end of this file.
+# `colorice <image> --apply` writes a file of its own into the config folder
+# of each app whose folder exists, such as ~/.config/kitty/colorice.conf. It
+# never changes the app's own files and never creates an app's folder.
+# colors.sh and colors.Xresources go to ~/.local/share/colorice/.
+# `colorice --apply --dry-run` lists each bundled template: where it would go
+# and the line to add to the app's config, or why it is skipped.
 # [[templates]] entries render a template to a path of your choice, including
-# templates you wrote yourself. Paths may start with ~ and use environment
-# variables, written $VAR or ${VAR}.
+# templates you wrote yourself. An entry whose input is a bundled template
+# sends that template to the entry's output instead of its usual place. Then
+# the hooks at the end of this file run. Paths may start with ~ and use
+# environment variables, written $VAR or ${VAR}.
 
 # [defaults] sets options for every run; a flag on the command line still wins.
 # [defaults]

@@ -1,6 +1,5 @@
 // colorice theme — generated from {wallpaper}
 // Usage: run "colorice --apply --dry-run" for the line that loads this file.
-// If you keep your own themes folder, you can link this file into it instead.
 
 themes {{
     colorice {{

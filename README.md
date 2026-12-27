@@ -84,7 +84,7 @@ Run `colorice --help` for the full flag list.
 
 ## Quick start
 
-> **Coming from pywal?** As with pywal, every bundled template is rendered on each run and you point each app at its rendered file once; there is nothing to uncomment first. Templates use the same `{color0}` placeholders; a few modifiers differ, see [Template system](#template-system).
+> **Coming from pywal?** As with pywal, you add a line to the config of each app one time. But colorice writes the file for each app into the config folder of that app, so this line is short and local. Templates use the same `{color0}` placeholders; a few modifiers differ, see [Template system](#template-system).
 
 **1. Generate and apply**
 
@@ -92,19 +92,35 @@ Run `colorice --help` for the full flag list.
 colorice ~/wallpapers/example.jpg --apply
 ```
 
-colorice extracts colors, shows 4 palette variants to pick from, saves the scheme and renders every bundled template into `~/.local/share/colorice/rendered/`. The first time, it also writes a starter `~/.config/colorice/config.toml` that holds the [reload hooks](#hooks).
+This command does these steps:
+
+- colorice extracts the colors from the image.
+- colorice shows 4 palettes, and you select one.
+- colorice saves the scheme.
+- For each app that has a config folder, colorice writes the colors into a file in that folder, for example `~/.config/kitty/colorice.conf`.
+- colorice writes `colors.sh` and `colors.Xresources` into `~/.local/share/colorice/`.
+
+colorice does not change the other files in a config folder, and it does not make a config folder for an app. If the folder has a file with the same name before colorice first writes there, colorice keeps a copy of it in `~/.local/share/colorice/backups/`.
+
+The first time, it also writes a starter `~/.config/colorice/config.toml` that holds the [reload hooks](#hooks).
 
 **2. Point each app at its file, once**
 
-The first run prints one line per installed app to add to that app's config, once. For example, with `~` where colorice prints the full path:
+The first time colorice writes the file for an app, it shows the line to add to the config of that app. For example:
 
 ```
-kitty  include ~/.local/share/colorice/rendered/kitty.conf
-sway   include ~/.local/share/colorice/rendered/sway-colors.conf
-xrdb   xrdb -merge ~/.local/share/colorice/rendered/xresources
+kitty  include colorice.conf
+nvim   vim.cmd.colorscheme("colorice")
+sway   include colorice-colors.conf
 ```
 
-`colorice --apply --dry-run` lists the line for every bundled template again, whether or not the app is installed.
+Add each line to the config of its app.
+
+`colorice --apply --dry-run` lists every bundled template. For each template, it shows one of these:
+
+- the path of the file, and the line to add, if there is one
+- `skipped: no folder`, if the config folder of the app does not exist
+- `skipped: rendered by your entry`, if one of your `[[templates]]` entries renders the template
 
 **3. Run it again whenever the wallpaper changes**
 
@@ -112,11 +128,22 @@ Each run rewrites the rendered files at the same paths, so the lines you added k
 
 To keep a scheme you like, copy `~/.local/share/colorice/colors.json` somewhere else; `colorice --scheme <copy> --apply` makes it the saved scheme again and applies it. A pywal `colors.json` loads too, with background, foreground and cursor taken from its 16 colours. A scheme whose wallpaper path holds a control character or a line break is refused.
 
+The colorice files stay separate from the files of each app. In most apps, the only change in the config is the short line that loads the colorice file. If you remove colorice, each app keeps its last colors, because the colorice file stays in the config folder.
+
+Each file that colorice writes into a config folder by default has `colorice` in its name. To find these files, search for this name. If a config folder is in a dotfiles repository, add `*colorice*` to the ignore file of that repository. If that repository also contains your `~/.config/colorice` folder, add `!colorice/` on the next line.
+
 ### Customizing
 
 `colorice --init` copies the bundled templates into `~/.config/colorice/templates/` and a starter `config.toml` into `~/.config/colorice/`, for editing. A copy in your template folder, `~/.config/colorice/templates/` unless you set another, is rendered instead of the bundled template; delete it to go back to the bundled one. `--init` always copies into `~/.config/colorice/templates/`, so if you set `template_dir` under `[general]` to another folder, move the copies there. `[[templates]]` entries in `config.toml` render a template to a path of your choice, see [Template system](#template-system).
 
-- dunst (1.8.0 or later), cava (0.10.6 or later) and picom (9 or later) can load a colors-only file (`dunst-colors.conf`, `cava-theme`, `picom-colors.conf`). For older versions the whole-config templates `dunst.conf`, `cava.conf` and `picom.conf` remain, and with those colorice rewrites the program's full config.
+A `[[templates]]` entry whose `input` is a bundled template replaces the default output path of that template. A file that an earlier run wrote to the default output path stays there until you delete it.
+
+- These versions of dunst, cava and picom can load a file that sets only the colors:
+  - dunst 1.8.0 or later: add nothing. dunst reads the file from its `dunstrc.d` folder.
+  - cava 0.10.6 or later: add `theme = 'colorice'` under `[color]` in the config of cava.
+  - picom 9 or later: add `@include "colorice-colors.conf"` to the config of picom. Then remove your own `shadow-color` line. If your picom config is `~/.config/picom.conf`, colorice shows `skipped: no folder`. In this case, use a `[[templates]]` entry for `picom-colors.conf`.
+
+  For older versions, use the whole-config template `dunst.conf`, `cava.conf` or `picom.conf` in a `[[templates]]` entry. With this template, colorice replaces the full config of the app.
 
 ## One-keybind rice refresh
 
@@ -135,7 +162,7 @@ notify    = "notify-send 'Theme refreshed' {wallpaper}"
 Bind the command to `Mod+W` in your WM config and one hotkey:
 - Picks a random wallpaper from the folder
 - Generates a fresh scheme
-- Renders every bundled template (kitty, hyprland, neovim, polybar, dunst, cava, ...)
+- Writes the new colors into the config folder of each app (kitty, hyprland, neovim, polybar, dunst, cava, ...)
 - Runs the hooks in `config.toml`: they reload the running apps, set the wallpaper and notify
 
 ## Examples
@@ -144,7 +171,7 @@ Bind the command to `Mod+W` in your WM config and one hotkey:
 # Generate and interactively select a scheme
 colorice ~/wallpapers/sunset.jpg
 
-# Generate, select, and render every bundled template
+# Generate, select, and write the file for each app
 colorice ~/wallpapers/sunset.jpg --apply
 
 # Pick a random image from a folder, then generate and select as above
@@ -188,7 +215,7 @@ Paths in `config.toml` (`template_dir` under `[general]`, `input` and `output`) 
 
 The first time colorice is about to overwrite a file outside its own folders, it keeps the previous version in `~/.local/share/colorice/backups/`.
 
-Run `colorice --apply --dry-run` to see the line that loads each bundled template's rendered file.
+To see the file and the line for each bundled template, run `colorice --apply --dry-run`.
 
 ### Color manipulation
 
@@ -296,7 +323,7 @@ A flag on the command line wins over `[defaults]`, and `[defaults]` wins over th
 
 ## Troubleshooting
 
-- **Apply runs but apps don't change** - make sure each app's own config has the line that loads its rendered file (see step 2 of Quick start; `colorice --apply --dry-run` lists every line). The [reload hooks](#hooks) cover ten apps and are only in a `config.toml` that colorice created; reload any other app yourself, or add a hook for it.
+- **Apply runs, but the apps do not change** - make sure that the config of each app has its line from step 2 of Quick start. To see these lines again, run `colorice --apply --dry-run`. If it shows `skipped: no folder` for an app, make the folder that it names. Then run `colorice --apply` again. The [reload hooks](#hooks) cover ten apps and are only in a `config.toml` that colorice created. Reload any other app yourself, or add a hook for it.
 - **Hook fails for systemd-managed apps** — use `systemctl --user restart <app>` instead of `pkill <app>` (systemd will respawn it without your custom flags otherwise).
 - **Picom does not come back on a slower machine** - with the whole-config picom entry for picom older than 9, whose hook stops picom and starts it again, increase the `sleep 0.5` in that hook.
 - **Color8 / comments look dim in some apps** — colorice enforces 4.5:1 against the terminal palette. Some apps bypass the terminal palette and hardcode their own colors (e.g. micro's default monokai theme uses hex values directly). Switch those apps to a colorscheme that uses ANSI named colors (e.g. `set colorscheme simple` in micro).
@@ -310,12 +337,15 @@ A flag on the command line wins over `[defaults]`, and `[defaults]` wins over th
 
 ~/.local/share/colorice/
   colors.json            Generated scheme
-  rendered/              Rendered templates
+  colors.sh              Colors for scripts to source
+  colors.Xresources      Colors for xrdb -merge
   backups/               Previous versions of files colorice replaced
 
 ~/.cache/colorice/
   <hash>.json            Extraction cache
 ```
+
+The colorice files for each app are in the config folder of that app, for example `~/.config/kitty/colorice.conf`.
 
 Respects `$XDG_CONFIG_HOME`, `$XDG_DATA_HOME`, and `$XDG_CACHE_HOME`.
 

@@ -121,7 +121,8 @@ def _add_apply_arguments(parser: argparse.ArgumentParser) -> None:
         "-a",
         "--apply",
         action="store_true",
-        help="Render the bundled templates and any [[templates]] entries, then run hooks",
+        help="Write color files into existing app config folders, render "
+        "[[templates]] entries, run hooks",
     )
     parser.add_argument(
         "--config",
@@ -131,7 +132,8 @@ def _add_apply_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Preview template output without writing files",
+        help="Save and apply nothing; list each file and its line, or why a "
+        "template is skipped, and the hooks",
     )
     parser.add_argument("--no-hooks", action="store_true", help="Skip post-apply hooks")
 
