@@ -5,7 +5,7 @@ the sheet shows a thumbnail, the extracted colours, and for every slot
 assignment each mood's 16 colours in dark and light mode with their contrast
 against color0.
 
-    .venv/bin/python tools/contact_sheet.py ~/wallpapers --method segment
+    .venv/bin/python tools/contact_sheet.py ~/wallpapers
 
 To compare two versions of the code, save the colours of a run with the old one,
 then draw them above the colours of a run with the new one:
@@ -36,14 +36,14 @@ from colorice.oklab import oklab_to_hex
 from colorice.pipeline import build_palette
 
 REPO = Path(__file__).resolve().parent.parent
-# The image generator and extraction methods live with the tests, shared rather
-# than copied.
+# The image generator and the extraction with the built-in settings live with the
+# tests, shared rather than copied.
 sys.path.insert(0, str(REPO / "tests"))
 from golden_helpers import (
     ASSIGNMENTS,
-    METHODS,
     MIN_CONTRAST,
     MODES,
+    extract_image,
     write_images,
 )
 
@@ -118,7 +118,6 @@ class Entry:
 class Run:
     """The entries of one run by image name; file is the one it was saved in, if any."""
 
-    method: str
     entries: dict[str, Entry]
     file: str = ""
 
@@ -160,9 +159,9 @@ def _thumbnail(path: Path) -> str:
     return "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode()
 
 
-def build_entry(name: str, path: Path, method: str) -> Entry:
+def build_entry(name: str, path: Path) -> Entry:
     """Extract one image and build its palettes; ValueError or OSError if unusable."""
-    extracted = METHODS[method](str(path))
+    extracted = extract_image(path).colors
     palettes = [
         Palette(
             kind,
@@ -194,7 +193,6 @@ def to_saved(run: Run) -> dict:
     """The run's colours and names as the JSON structure of --save."""
     entries = run.entries.values()
     return {
-        "method": run.method,
         "extracted": {e.name: [s.color for s in e.extracted] for e in entries},
         "palettes": [
             {
@@ -225,7 +223,7 @@ def from_saved(saved: dict, file: str) -> Run:
         )
         for name, colors in saved["extracted"].items()
     }
-    return Run(saved["method"], entries, file)
+    return Run(entries, file)
 
 
 def pair_palettes(before: list[Palette], after: list[Palette]) -> list[Cell]:
@@ -317,27 +315,21 @@ def _render_entry(entry: Entry, before: Run | None) -> str:
     )
 
 
-def _render_methods(run: Run, before: Run | None) -> str:
-    """The extraction method of the run, and of the saved one it is compared with."""
-    if before is None:
-        return f"Extraction method: <b>{run.method}</b>."
-    return (
-        f"Before: <b>{html.escape(before.file)}</b>, extraction method"
-        f" <b>{before.method}</b>. After: this run, extraction method"
-        f" <b>{run.method}</b>."
-    )
-
-
 def render_page(run: Run, before: Run | None) -> str:
     """The whole sheet as one self-contained HTML document."""
     sections = "\n".join(_render_entry(e, before) for e in run.entries.values())
+    compared = (
+        f"Before: <b>{html.escape(before.file)}</b>. After: this run. "
+        if before is not None
+        else ""
+    )
     return (
         '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
-        f"<title>colorice contact sheet: {run.method}</title>\n"
+        "<title>colorice contact sheet</title>\n"
         f"<style>{STYLE}</style>\n</head>\n<body>\n"
         "<h1>colorice contact sheet</h1>\n"
-        f"<p>{_render_methods(run, before)}"
-        " Each palette is drawn on its own color0. Ratios are contrast against color0,"
+        f"<p>{compared}"
+        "Each palette is drawn on its own color0. Ratios are contrast against color0,"
         f' rounded down; <span class="ratio low">marked</span> when below'
         f" {MIN_CONTRAST:g} for color7 and color15, or {SLOT_TARGET:g} for the"
         " other slots.</p>\n"
@@ -361,12 +353,6 @@ def _build_parser() -> argparse.ArgumentParser:
         type=Path,
         metavar="FOLDER",
         help="folder whose .png, .jpg, .jpeg and .webp files are added",
-    )
-    parser.add_argument(
-        "--method",
-        choices=list(METHODS),
-        default="cluster",
-        help="extraction method (default: cluster)",
     )
     parser.add_argument(
         "--save",
@@ -414,12 +400,12 @@ def main() -> None:
             parser.error(f"more than one image is named {', '.join(repeated)}")
         for name, path in images:
             try:
-                entries[name] = build_entry(name, path, args.method)
+                entries[name] = build_entry(name, path)
             # A truncated file passes the extraction's ValueError checks and
             # fails later with OSError.
             except (ValueError, OSError) as error:
                 print(f"skipped {path}: {error}", file=sys.stderr)
-    run = Run(args.method, entries)
+    run = Run(entries)
 
     if before is not None:
         for name in before.entries:

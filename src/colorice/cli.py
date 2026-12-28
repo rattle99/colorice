@@ -1,12 +1,12 @@
 """CLI interface for colorice: parse the arguments, then run one mode.
 
 pipeline, palette, moods, display and templates.applicator load numpy, and
-pipeline and palette also Pillow and scikit-learn (scikit-image follows with
---segment). They are imported inside the functions that need them, so
---help, --version, --init and the checks on arguments, config and paths run
-without them. --list-moods does load numpy, which moods.py imports. The
-modules imported at the top are the standard library and colorice modules
-that load none of these packages.
+pipeline and palette also Pillow and scikit-learn (scikit-image follows when
+the image's extraction is not in the cache). They are imported inside the
+functions that need them, so --help, --version, --init and the checks on
+arguments, config and paths run without them. --list-moods does load numpy,
+which moods.py imports. The modules imported at the top are the standard
+library and colorice modules that load none of these packages.
 """
 
 import argparse
@@ -80,12 +80,8 @@ def _add_settings(parser: argparse.ArgumentParser) -> None:
         help="Comma-separated mood names (default: vibrant,muted,warm,cool, or "
         "moods under [defaults] in config.toml)",
     )
-    parser.add_argument(
-        "-c",
-        "--colors",
-        type=int,
-        help="Number of dominant colors to extract (3-16, default: 8)",
-    )
+    # An internal detail, so --help does not show it.
+    parser.add_argument("-c", "--colors", type=int, help=argparse.SUPPRESS)
     parser.add_argument(
         "--min-contrast",
         type=float,
@@ -116,11 +112,9 @@ def _add_switches(parser: argparse.ArgumentParser) -> None:
         help="Print no status lines, per-app lines or dry-run listing, and use the "
         "first palette without asking",
     )
-    parser.add_argument(
-        "--segment",
-        action="store_true",
-        help="Use Felzenszwalb segmentation for region-aware extraction",
-    )
+    # Does nothing: every run uses the image's regions. Still accepted, so an
+    # older command that has it keeps working.
+    parser.add_argument("--segment", action="store_true", help=argparse.SUPPRESS)
 
 
 def _add_apply_arguments(parser: argparse.ArgumentParser) -> None:
@@ -348,7 +342,6 @@ def _given_options(args: argparse.Namespace) -> dict[str, object]:
         "min_contrast": args.min_contrast,
         "light": args.light,
         "semantic": args.semantic,
-        "segment": args.segment,
     }
     return {name: value for name, value in settings.items() if value is not None}
 

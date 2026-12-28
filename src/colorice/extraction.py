@@ -1,10 +1,13 @@
-"""Image color extraction using KMeans clustering in Oklab space.
+"""The most different colors of an image, picked in Oklab space.
 
-Supports two extraction strategies:
-- Over-cluster + farthest-first (default): fast, no extra deps
-- Felzenszwalb segmentation: region-aware, gives each image region
-  equal weight regardless of pixel count (requires scikit-image)
+There are two kinds of candidates: the centroids of a KMeans clustering with
+more clusters than colors asked for, and the mean color of each Felzenszwalb
+region that is close to one color. A farthest-first pick over all of them keeps
+the color of a small region, and the clusters keep a smooth image, which can be
+a single region, from giving too few colors.
 """
+
+from dataclasses import dataclass
 
 import numpy as np
 from PIL import Image
@@ -12,11 +15,30 @@ from sklearn.cluster import KMeans
 
 from colorice.oklab import oklab_chroma, oklab_from_lch, oklab_hue, srgb_to_oklab
 
+# Raise this whenever the same image can give a different Extraction: it is part
+# of the cache key, so results stored by an older version are not used.
+EXTRACTION_VERSION = 1
 
-def load_and_resize(path: str, max_pixels: int = 64_000) -> np.ndarray:
-    """Load image, resize to ~max_pixels, return (N, 3) sRGB [0,1] array."""
-    img = _load_image(path, max_pixels)
-    return img.reshape(-1, 3)
+# Largest mean Oklab distance from a region's pixels to their mean. The mean of
+# a region that spreads further is a blend the image may not contain.
+_MAX_REGION_SPREAD = 0.05
+
+
+@dataclass(frozen=True)
+class Extraction:
+    """An image's colors, and what later steps need to know about the image."""
+
+    # Oklab, in pick order: the candidate that covers most of the image is first.
+    colors: list[np.ndarray]
+    # For each color, the fraction of the pixels that are nearest to it.
+    shares: list[float]
+    # Mean Oklab lightness of the pixels.
+    mean_lightness: float
+
+
+def extract(path: str, n_colors: int = 8, random_state: int = 42) -> Extraction:
+    """The n_colors most different colors of the image at path."""
+    return _extract_array(_load_image(path), n_colors, random_state)
 
 
 def _load_image(path: str, max_pixels: int = 64_000) -> np.ndarray:
@@ -73,87 +95,66 @@ def _farthest_first(
     return picked
 
 
-def extract_dominant_colors(
-    pixels: np.ndarray,
-    n_colors: int = 8,
-    random_state: int = 42,
-) -> list[np.ndarray]:
-    """Run KMeans in Oklab space with over-clustering + farthest-first selection.
-
-    Over-clusters to 4x the requested count, then selects the most
-    perceptually spread-out centroids. This reduces bias toward large
-    uniform regions (e.g., sky) and surfaces accent colors.
-    """
-    oklab_pixels = srgb_to_oklab(pixels)
-
-    n_over = min(n_colors * 4, len(oklab_pixels))
-    kmeans = KMeans(
-        n_clusters=n_over,
-        random_state=random_state,
-        n_init=10,
+def _extract_array(img: np.ndarray, n_colors: int, random_state: int) -> Extraction:
+    """The Extraction of an (H, W, 3) sRGB [0,1] array."""
+    pixels = srgb_to_oklab(img.reshape(-1, 3))
+    cluster_colors, cluster_shares = _cluster_candidates(pixels, n_colors, random_state)
+    region_colors, region_shares = _region_candidates(img, pixels)
+    candidates = [*cluster_colors, *region_colors]
+    seed_idx = int(np.argmax([*cluster_shares, *region_shares]))
+    colors = _farthest_first(candidates, n_colors, seed_idx)
+    return Extraction(
+        colors=colors,
+        shares=_nearest_shares(pixels, colors),
+        mean_lightness=float(pixels[:, 0].mean()),
     )
-    kmeans.fit(oklab_pixels)
-
-    centroids = list(kmeans.cluster_centers_)
-
-    # Seed farthest-first with the most dominant cluster
-    labels = kmeans.labels_
-    counts = np.bincount(labels, minlength=n_over)
-    seed_idx = int(np.argmax(counts))
-
-    return _farthest_first(centroids, n_colors, seed_idx)
 
 
-def extract_dominant_colors_segmented(
-    path: str,
-    n_colors: int = 8,
-    random_state: int = 42,
-    max_pixels: int = 64_000,
-    scale: int = 100,
-    min_size: int = 50,
-) -> list[np.ndarray]:
-    """Region-aware color extraction using Felzenszwalb segmentation.
+def _cluster_candidates(
+    pixels: np.ndarray, n_colors: int, random_state: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """The KMeans centroids of (N, 3) Oklab pixels, and each cluster's pixel share.
 
-    Segments the image into perceptual regions, extracts one dominant color
-    per region (KMeans k=1 centroid in Oklab space), then uses farthest-first
-    to pick the most diverse set. Each region contributes equally regardless
-    of pixel count — a small red flower gets the same weight as a large sky.
-
-    Args:
-        path: Image file path.
-        n_colors: Number of colors to return.
-        random_state: Random state for KMeans.
-        max_pixels: Resize target for performance.
-        scale: Felzenszwalb scale parameter — higher values produce larger
-               regions. 100 is a good default for wallpaper-sized images
-               resized to ~64k pixels.
-        min_size: Minimum region size in pixels. Regions smaller than this
-                  are merged into neighbors.
+    Four clusters per color asked for, so that a large uniform area such as a
+    sky does not use them all up and accent colors get their own.
     """
+    n_clusters = min(n_colors * 4, len(pixels))
+    kmeans = KMeans(n_clusters=n_clusters, random_state=random_state, n_init=10)
+    kmeans.fit(pixels)
+    counts = np.bincount(kmeans.labels_, minlength=n_clusters)
+    return kmeans.cluster_centers_, counts / len(pixels)
+
+
+def _region_candidates(
+    img: np.ndarray, pixels: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """The mean color of each region that is close to one color, and its pixel share.
+
+    img is the (H, W, 3) sRGB array the regions are found in, and pixels the
+    same pixels as (N, 3) Oklab.
+    """
+    # Imported here, so a run that reads the cache does not load it.
     from skimage.segmentation import felzenszwalb
 
-    img = _load_image(path, max_pixels)
-    segment_labels = felzenszwalb(img, scale=scale, min_size=min_size)
+    # A higher scale gives fewer, larger regions; one smaller than min_size
+    # pixels joins a neighbor. Both suit an image of about 64,000 pixels.
+    labels = felzenszwalb(img, scale=100, min_size=50)
+    _, region, counts = np.unique(
+        labels.ravel(), return_inverse=True, return_counts=True
+    )
+    totals = [np.bincount(region, weights=channel) for channel in pixels.T]
+    means = np.stack(totals, axis=1) / counts[:, None]
+    distances = np.linalg.norm(pixels - means[region], axis=1)
+    spreads = np.bincount(region, weights=distances) / counts
+    kept = spreads <= _MAX_REGION_SPREAD
+    return means[kept], counts[kept] / len(pixels)
 
-    region_ids = np.unique(segment_labels)
-    region_colors: list[np.ndarray] = []
 
-    for rid in region_ids:
-        mask = segment_labels == rid
-        region_pixels = img[mask]  # (N, 3) sRGB
-        oklab_pixels = srgb_to_oklab(region_pixels)
-        # Use the centroid (mean) of the region in Oklab space
-        centroid = oklab_pixels.mean(axis=0)
-        region_colors.append(centroid)
-
-    if len(region_colors) <= n_colors:
-        return region_colors
-
-    # Seed with the region that has the most pixels (dominant region)
-    region_sizes = [int(np.sum(segment_labels == rid)) for rid in region_ids]
-    seed_idx = int(np.argmax(region_sizes))
-
-    return _farthest_first(region_colors, n_colors, seed_idx)
+def _nearest_shares(pixels: np.ndarray, colors: list[np.ndarray]) -> list[float]:
+    """For each color, the fraction of the pixels whose nearest color it is."""
+    distances = np.linalg.norm(pixels[:, None] - np.array(colors), axis=2)
+    counts = np.bincount(distances.argmin(axis=1), minlength=len(colors))
+    return (counts / len(pixels)).tolist()
 
 
 # Hue sectors for ANSI color roles

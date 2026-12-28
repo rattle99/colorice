@@ -25,8 +25,10 @@ def test_saved_palettes_pair_with_a_run_by_key():
     extra = _palette("aesthetic", "warm", "light", "#666666")
 
     entry = contact_sheet.Entry("a.jpg", "", [], [gone, old_dark, old_cool])
-    run = contact_sheet.Run("cluster", {"a.jpg": entry})
-    saved = json.loads(json.dumps(contact_sheet.to_saved(run)))
+    run = contact_sheet.Run({"a.jpg": entry})
+    # A file from an earlier version also has a "method" key.
+    old_file = {"method": "cluster"} | contact_sheet.to_saved(run)
+    saved = json.loads(json.dumps(old_file))
     stored = contact_sheet.from_saved(saved, "old.json").entries["a.jpg"].palettes
 
     assert contact_sheet.pair_palettes(stored, [new_cool, extra, new_dark]) == [

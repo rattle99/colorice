@@ -1,4 +1,4 @@
-"""Generated test images and extraction methods, shared by tests and review tools.
+"""Generated test images and their extraction, shared by tests and review tools.
 
 The images use only integer steps and correctly rounded arithmetic (+ - * / and
 sqrt), so every platform writes the same pixels.
@@ -10,11 +10,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from colorice.extraction import (
-    extract_dominant_colors,
-    extract_dominant_colors_segmented,
-    load_and_resize,
-)
+from colorice.extraction import Extraction, extract
 from colorice.pipeline import Options
 
 WIDTH, HEIGHT = 640, 360
@@ -137,19 +133,11 @@ def write_images(folder: Path) -> dict[str, Path]:
     return paths
 
 
-def _cluster(path: str) -> list[np.ndarray]:
-    return extract_dominant_colors(load_and_resize(path), n_colors=N_COLORS)
+def extract_image(path: Path) -> Extraction:
+    """The Extraction of the image at path with the built-in settings."""
+    return extract(str(path), n_colors=N_COLORS)
 
 
-def _segment(path: str) -> list[np.ndarray]:
-    return extract_dominant_colors_segmented(path, n_colors=N_COLORS)
-
-
-# Extraction methods by name: the default clustering, and region-aware with --segment.
-METHODS: dict[str, Callable[[str], list[np.ndarray]]] = {
-    "cluster": _cluster,
-    "segment": _segment,
-}
 # Modes and slot assignments by name, as build_palette's light and semantic flags.
 MODES: dict[str, bool] = {"dark": False, "light": True}
 ASSIGNMENTS: dict[str, bool] = {"aesthetic": False, "semantic": True}

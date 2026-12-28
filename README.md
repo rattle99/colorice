@@ -183,9 +183,6 @@ colorice ~/wallpapers/ocean.png -q -o -
 # Light theme with specific moods
 colorice wallpaper.jpg --light -m vibrant,cool
 
-# Region-aware extraction (can help on busy images; returns too few colors on smooth gradients)
-colorice wallpaper.jpg --segment --apply
-
 # Re-apply existing scheme to templates (no image needed)
 colorice --apply
 
@@ -318,7 +315,7 @@ A flag on the command line wins over `[defaults]`, and `[defaults]` wins over th
 
 ## How it works
 
-1. **Extract** — KMeans clustering in Oklab color space, with farthest-first selection for perceptual diversity. Optional Felzenszwalb segmentation for region-aware extraction. Results are cached per-image.
+1. **Extract** - colorice groups the pixels by color in the Oklab color space (KMeans). It also divides the image into regions (Felzenszwalb) and calculates the average color of each region. From these colors, colorice selects the colors that are the most different from each other. Thus a small region with a different color stays in the palette. colorice keeps the result for each image in a cache.
 2. **Mood transform** — adjusts chroma/lightness/hue per the selected mood (vibrant/muted/warm/cool).
 3. **Assign roles** — maps colors to 16 ANSI slots, sorted by chroma so the palette tracks the wallpaper's character. Foregrounds enforce WCAG contrast against the background via binary search on Oklab lightness.
 4. **Apply** — renders templates with the scheme and runs post-apply hooks.

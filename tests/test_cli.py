@@ -82,6 +82,17 @@ def test_image_run_writes_scheme(image, tmp_path, pass_folder):
     assert not os.path.exists(os.path.join(data_dir(), "colors.sh"))
 
 
+def test_segment_is_accepted_and_does_nothing(image, capsys):
+    main([str(image), "-q", "-o", "-"])
+    plain = capsys.readouterr().out
+    main([str(image), "-q", "-o", "-", "--segment"])
+    assert capsys.readouterr().out == plain
+    assert _exit_code(["--help"]) == 0
+    help_text = capsys.readouterr().out
+    assert "--segment" not in help_text
+    assert "--colors" not in help_text
+
+
 def test_folder_run_avoids_saved_wallpaper(
     image, sample_scheme, tmp_path, monkeypatch, capsys
 ):

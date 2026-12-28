@@ -3,26 +3,26 @@
 import numpy as np
 
 from colorice.contrast import contrast_ratio
-from colorice.extraction import extract_dominant_colors, fill_color_gaps
+from colorice.extraction import fill_color_gaps
+from colorice.oklab import srgb_to_oklab
 from colorice.palette import assign_ansi_roles
 
 
 def _make_diverse_colors() -> list[np.ndarray]:
     """Create a diverse set of test colors."""
-    pixels = np.vstack(
+    srgb = np.array(
         [
-            np.tile([0.9, 0.1, 0.1], (100, 1)),  # red
-            np.tile([0.1, 0.8, 0.1], (100, 1)),  # green
-            np.tile([0.9, 0.9, 0.1], (100, 1)),  # yellow
-            np.tile([0.1, 0.2, 0.9], (100, 1)),  # blue
-            np.tile([0.8, 0.1, 0.8], (100, 1)),  # magenta
-            np.tile([0.1, 0.8, 0.8], (100, 1)),  # cyan
-            np.tile([0.05, 0.05, 0.05], (100, 1)),  # dark
-            np.tile([0.95, 0.95, 0.95], (100, 1)),  # light
+            [0.9, 0.1, 0.1],  # red
+            [0.1, 0.8, 0.1],  # green
+            [0.9, 0.9, 0.1],  # yellow
+            [0.1, 0.2, 0.9],  # blue
+            [0.8, 0.1, 0.8],  # magenta
+            [0.1, 0.8, 0.8],  # cyan
+            [0.05, 0.05, 0.05],  # dark
+            [0.95, 0.95, 0.95],  # light
         ]
     )
-    dominant = extract_dominant_colors(pixels, n_colors=8)
-    return fill_color_gaps(dominant)
+    return fill_color_gaps(list(srgb_to_oklab(srgb)))
 
 
 def test_assigns_16_colors():
@@ -65,9 +65,15 @@ def test_light_theme():
 def test_monotone_image():
     """Should handle an image with very little color variety."""
     # All similar dark blue
-    pixels = np.random.uniform(0.0, 0.15, (500, 3))
-    pixels[:, 2] += 0.2  # slight blue tint
-    dominant = extract_dominant_colors(pixels, n_colors=5)
-    filled = fill_color_gaps(dominant)
+    srgb = np.array(
+        [
+            [0.02, 0.03, 0.22],
+            [0.04, 0.12, 0.26],
+            [0.08, 0.08, 0.28],
+            [0.12, 0.03, 0.30],
+            [0.13, 0.13, 0.34],
+        ]
+    )
+    filled = fill_color_gaps(list(srgb_to_oklab(srgb)))
     palette = assign_ansi_roles(filled)
     assert len(palette) == 16

@@ -1,8 +1,10 @@
 """The pipeline: the options resolver and the extraction cache."""
 
+import json
 import os
 import re
 import shutil
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -38,10 +40,15 @@ def test_resolve_options(given, defaults, expected):
 
 
 def test_second_extraction_uses_cache(image):
-    first, first_cached = extract_colors(str(image), n_colors=8, segment=False)
-    second, second_cached = extract_colors(str(image), n_colors=8, segment=False)
+    first, first_cached = extract_colors(str(image), n_colors=8)
+    second, second_cached = extract_colors(str(image), n_colors=8)
     assert (first_cached, second_cached) == (False, True)
-    np.testing.assert_array_equal(first, second)
+    np.testing.assert_equal(vars(second), vars(first))
+    # A file that holds only a list of colours is a miss, not an error.
+    [cache_file] = Path(cache_dir()).iterdir()
+    cache_file.write_text(json.dumps([c.tolist() for c in first.colors]))
+    _, third_cached = extract_colors(str(image), n_colors=8)
+    assert not third_cached
 
 
 @pytest.mark.parametrize(

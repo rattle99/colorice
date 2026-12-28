@@ -13,12 +13,7 @@ import numpy as np
 
 from colorice.cache import get_cache_key, load_cached, save_cache
 from colorice.config import Defaults
-from colorice.extraction import (
-    extract_dominant_colors,
-    extract_dominant_colors_segmented,
-    fill_color_gaps,
-    load_and_resize,
-)
+from colorice.extraction import Extraction, extract, fill_color_gaps
 from colorice.moods import BaseMood, MoodRegistry
 from colorice.palette import assign_ansi_roles
 from colorice.scheme import ColorScheme, check_wallpaper
@@ -33,7 +28,6 @@ class Options:
     min_contrast: float = 7.0
     light: bool = False
     semantic: bool = False
-    segment: bool = False
 
 
 def resolve_options(given: Mapping[str, Any], defaults: Defaults) -> Options:
@@ -56,23 +50,18 @@ class Generated:
     cached: bool
 
 
-def extract_colors(
-    image: str, *, n_colors: int, segment: bool
-) -> tuple[list[np.ndarray], bool]:
-    """The image's extracted Oklab colours, and True when they came from the cache."""
+def extract_colors(image: str, *, n_colors: int) -> tuple[Extraction, bool]:
+    """The image's Extraction, and True when it came from the cache."""
     try:
-        key = get_cache_key(image, n_colors=n_colors, segment=segment)
+        key = get_cache_key(image, n_colors=n_colors)
     except OSError as e:
         raise ValueError(f"Cannot read image: {e}") from e
-    colors = load_cached(key)
-    if colors is not None:
-        return colors, True
-    if segment:
-        colors = extract_dominant_colors_segmented(image, n_colors=n_colors)
-    else:
-        colors = extract_dominant_colors(load_and_resize(image), n_colors=n_colors)
-    save_cache(key, colors)
-    return colors, False
+    extraction = load_cached(key)
+    if extraction is not None:
+        return extraction, True
+    extraction = extract(image, n_colors=n_colors)
+    save_cache(key, extraction)
+    return extraction, False
 
 
 def build_palette(
@@ -100,15 +89,13 @@ def generate(image: str, options: Options) -> Generated:
     moods = [MoodRegistry.get(name) for name in options.moods]
     wallpaper = os.path.abspath(image)
     check_wallpaper(wallpaper)
-    extracted, cached = extract_colors(
-        image, n_colors=options.n_colors, segment=options.segment
-    )
+    extraction, cached = extract_colors(image, n_colors=options.n_colors)
     schemes = [
         ColorScheme(
             wallpaper=wallpaper,
             mood=mood.name,
             colors=build_palette(
-                extracted,
+                extraction.colors,
                 mood,
                 min_contrast=options.min_contrast,
                 light=options.light,
