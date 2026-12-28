@@ -91,6 +91,23 @@ def test_segment_is_accepted_and_does_nothing(image, capsys):
     help_text = capsys.readouterr().out
     assert "--segment" not in help_text
     assert "--colors" not in help_text
+    assert "--light" not in help_text
+    assert "--mode" in help_text
+
+
+def test_light_means_mode_light(image, capsys):
+    main([str(image), "-q", "-o", "-", "--light"])
+    light = capsys.readouterr().out
+    main([str(image), "-q", "-o", "-", "--mode", "light"])
+    assert capsys.readouterr().out == light
+    assert json.loads(light)["mode"] == "light"
+
+
+def test_auto_saves_and_reports_the_picked_mode(image, capsys):
+    main([str(image), "--no-preview", "-o", "-", "--mode", "auto"])
+    out, err = capsys.readouterr()
+    assert json.loads(out)["mode"] == "dark"
+    assert "dark" in err
 
 
 def test_folder_run_avoids_saved_wallpaper(
@@ -194,8 +211,13 @@ def test_bad_scheme_file_exits_cleanly(sample_scheme, tmp_path, capsys, option, 
 
 @pytest.mark.parametrize(
     "flags",
-    [["--scheme", "liked.json"], ["--colors", "2"], ["--colors", "17"]],
-    ids=["image and scheme file", "2 colors", "17 colors"],
+    [
+        ["--scheme", "liked.json"],
+        ["--colors", "2"],
+        ["--colors", "17"],
+        ["--mode", "dim"],
+    ],
+    ids=["image and scheme file", "2 colors", "17 colors", "unknown mode"],
 )
 def test_usage_error_exits_with_2(image, flags):
     with pytest.raises(SystemExit) as exit_info:
@@ -252,15 +274,20 @@ def test_tilde_in_output_is_the_home_folder(image, tmp_path, monkeypatch, capsys
 
 
 @pytest.mark.parametrize(
-    ("flags", "mood"),
-    [([], "cool"), (["-m", "warm,vibrant"], "warm")],
-    ids=["config", "flag"],
+    ("flags", "mood", "mode"),
+    [
+        ([], "cool", "light"),
+        (["-m", "warm,vibrant"], "warm", "light"),
+        (["--mode", "dark", "--light"], "cool", "dark"),
+    ],
+    ids=["config", "moods flag", "mode flag, which wins over --light"],
 )
-def test_defaults_moods_unless_flag_given(image, tmp_path, flags, mood):
-    _write_config('[defaults]\nmoods = ["cool", "muted"]\n')
+def test_defaults_unless_flag_given(image, tmp_path, flags, mood, mode):
+    _write_config('[defaults]\nmoods = ["cool", "muted"]\nmode = "light"\n')
     output = tmp_path / "colors.json"
     main([str(image), "-q", "-o", str(output), *flags])
-    assert json.loads(output.read_text(encoding="utf-8"))["mood"] == mood
+    scheme = json.loads(output.read_text(encoding="utf-8"))
+    assert (scheme["mood"], scheme["mode"]) == (mood, mode)
 
 
 @pytest.mark.parametrize(

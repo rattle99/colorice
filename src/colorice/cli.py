@@ -14,7 +14,12 @@ import os
 import sys
 
 from colorice import __version__
-from colorice.config import ColoriceConfig, load_config, load_starter_config
+from colorice.config import (
+    MODE_CHOICES,
+    ColoriceConfig,
+    load_config,
+    load_starter_config,
+)
 from colorice.init_templates import install_default_config, install_default_templates
 from colorice.messages import fail, kept_backup, status, warn
 from colorice.paths import (
@@ -92,6 +97,13 @@ def _add_settings(parser: argparse.ArgumentParser) -> None:
         "above 4.5 don't push colored slots higher because that washes out "
         "chroma; values below 4.5 are honoured.",
     )
+    parser.add_argument(
+        "--mode",
+        choices=MODE_CHOICES,
+        help="Theme to generate; auto picks light for a bright wallpaper and "
+        "dark for any other (default: dark, or mode under [defaults] in "
+        "config.toml)",
+    )
 
 
 def _add_switches(parser: argparse.ArgumentParser) -> None:
@@ -104,7 +116,6 @@ def _add_switches(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--no-preview", action="store_true", help="Skip preview, output first palette"
     )
-    parser.add_argument("--light", action="store_true", help="Generate light theme")
     parser.add_argument(
         "-q",
         "--quiet",
@@ -112,8 +123,10 @@ def _add_switches(parser: argparse.ArgumentParser) -> None:
         help="Print no status lines, per-app lines or dry-run listing, and use the "
         "first palette without asking",
     )
-    # Does nothing: every run uses the image's regions. Still accepted, so an
-    # older command that has it keeps working.
+    # Still accepted, so an older command that has one keeps working. --light
+    # means --mode light; --segment does nothing, as every run uses the image's
+    # regions.
+    parser.add_argument("--light", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--segment", action="store_true", help=argparse.SUPPRESS)
 
 
@@ -324,14 +337,16 @@ def _generate(
         status(f"Using cached extraction for {image}", args.quiet)
     else:
         status(f"Extracted colors from {image}", args.quiet)
+    if options.mode == "auto":
+        status(f"Picked {generated.schemes[0].mode} mode", args.quiet)
     return generated.schemes
 
 
 def _given_options(args: argparse.Namespace) -> dict[str, object]:
     """The run settings from the command line, by pipeline.Options field name.
 
-    A value flag that was not given is left out; the switches are always
-    included, since [defaults] has none of them.
+    A value flag that was not given is left out; semantic, a switch, is always
+    included, since [defaults] does not have it. --mode wins over --light.
     """
     moods = (
         None if args.moods is None else tuple(m.strip() for m in args.moods.split(","))
@@ -340,7 +355,7 @@ def _given_options(args: argparse.Namespace) -> dict[str, object]:
         "moods": moods,
         "n_colors": args.colors,
         "min_contrast": args.min_contrast,
-        "light": args.light,
+        "mode": args.mode or ("light" if args.light else None),
         "semantic": args.semantic,
     }
     return {name: value for name, value in settings.items() if value is not None}

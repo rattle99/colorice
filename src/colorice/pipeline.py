@@ -16,6 +16,10 @@ from colorice.moods import BaseMood, MoodRegistry
 from colorice.palette import assign_ansi_roles
 from colorice.scheme import ColorScheme, check_wallpaper
 
+# With mode auto, an image at least this light (mean Oklab lightness) gets a
+# light theme.
+_AUTO_LIGHT_LIGHTNESS = 0.70
+
 
 @dataclass(frozen=True)
 class Options:
@@ -24,7 +28,7 @@ class Options:
     moods: tuple[str, ...] = ("vibrant", "muted", "warm", "cool")
     n_colors: int = 8
     min_contrast: float = 7.0
-    light: bool = False
+    mode: str = "dark"  # or "light" or "auto"
     semantic: bool = False
 
 
@@ -81,6 +85,11 @@ def build_palette(
     )
 
 
+def auto_mode(mean_lightness: float) -> str:
+    """The mode auto picks for an image with this mean Oklab lightness."""
+    return "light" if mean_lightness >= _AUTO_LIGHT_LIGHTNESS else "dark"
+
+
 def generate(image: str, options: Options) -> Generated:
     """Every requested mood's scheme for one image."""
     # Checked first, so an unknown mood or a wallpaper path no scheme may hold
@@ -89,6 +98,9 @@ def generate(image: str, options: Options) -> Generated:
     wallpaper = os.path.abspath(image)
     check_wallpaper(wallpaper)
     extraction, cached = extract_colors(image, n_colors=options.n_colors)
+    mode = options.mode
+    if mode == "auto":
+        mode = auto_mode(extraction.mean_lightness)
     schemes = [
         ColorScheme(
             wallpaper=wallpaper,
@@ -97,9 +109,10 @@ def generate(image: str, options: Options) -> Generated:
                 extraction,
                 mood,
                 min_contrast=options.min_contrast,
-                light=options.light,
+                light=mode == "light",
                 semantic=options.semantic,
             ),
+            mode=mode,
         )
         for mood in moods
     ]

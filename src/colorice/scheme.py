@@ -9,6 +9,9 @@ from dataclasses import dataclass
 
 from colorice.output import WriteResult, write_text
 
+# The modes a scheme can have.
+MODES = ("dark", "light")
+
 _HEX_COLOR_RE = re.compile(r"#[0-9a-fA-F]{6}")
 
 # Control characters, line and paragraph separators. The bundled templates put
@@ -28,6 +31,7 @@ class ColorScheme:
     wallpaper: str
     mood: str
     colors: list[str]  # 16 hex colors, color0-color15
+    mode: str = "dark"  # one of MODES
 
     def __post_init__(self) -> None:
         check_wallpaper(self.wallpaper)
@@ -57,6 +61,7 @@ class ColorScheme:
         return {
             "wallpaper": self.wallpaper,
             "mood": self.mood,
+            "mode": self.mode,
             "alpha": "100",
             "special": self.special,
             "colors": {f"color{i}": c for i, c in enumerate(self.colors)},
@@ -79,19 +84,22 @@ class ColorScheme:
         """The scheme in a file that write() saved, or in a pywal colors.json.
 
         Raises ValueError naming the file when it cannot be read or is not a
-        scheme. Only the wallpaper, the mood and the 16 colors are kept: the
-        special colors always follow from the 16, whatever the file says.
+        scheme. Only the wallpaper, the mood, the mode and the 16 colors are
+        kept: the special colors always follow from the 16, whatever the file
+        says, and so does the mode when the file has none of MODES.
         """
         data = _read_json(path)
         if isinstance(data, dict):
             wallpaper = data.get("wallpaper")
             mood = data.get("mood")
+            mode = data.get("mode")
             colors = _sixteen_colors(data.get("colors"), path)
             try:
                 return cls(
                     wallpaper=wallpaper if isinstance(wallpaper, str) else "",
                     mood=mood if isinstance(mood, str) else "unknown",
                     colors=colors,
+                    mode=mode if mode in MODES else _mode_of(colors),
                 )
             except ValueError as e:
                 raise ValueError(f"{path}: {e}") from e
@@ -105,6 +113,19 @@ def check_wallpaper(wallpaper: str) -> None:
             f"The wallpaper path {wallpaper!r} holds a control character"
             " or a line break."
         )
+
+
+def _mode_of(colors: list[str]) -> str:
+    """The mode the colors show: light when color0 is lighter than color7."""
+    return "light" if _luma(colors[0]) > _luma(colors[7]) else "dark"
+
+
+def _luma(hex_color: str) -> float:
+    """The brightness of a '#rrggbb' color, from 0 to 255 (Rec. 709 luma)."""
+    # contrast.relative_luminance needs numpy, which this module must not load.
+    # The two agree on which color is lighter whenever the contrast is over 3.1:1.
+    r, g, b = bytes.fromhex(hex_color[1:])
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
 
 
 def _read_json(path: str) -> object:

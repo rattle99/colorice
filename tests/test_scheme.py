@@ -43,11 +43,12 @@ def test_write_creates_file(sample_scheme, tmp_path):
     """Write should create a file that loads back as the same scheme.
 
     Spaces, quotes and non-ASCII letters, a joined emoji too, are fine in the
-    wallpaper path.
+    wallpaper path. The mode is kept even when the colors show the other one.
     """
     scheme = dataclasses.replace(
         sample_scheme,
         wallpaper='/walls/caf\u00e9 "night" \U0001f469\u200d\U0001f4bb.png',
+        mode="light",
     )
     path = str(tmp_path / "colors.json")
     scheme.write(path)
@@ -99,3 +100,20 @@ def test_pywal_file_takes_special_colors_from_the_sixteen(sample_scheme, tmp_pat
     scheme = ColorScheme.load(str(path))
     assert scheme.mood == "unknown"
     assert scheme.foreground == "#ABCDEF"
+
+
+@pytest.mark.parametrize(
+    "stored", [{}, {"mode": "auto"}, {"mode": ["light"]}], ids=["none", "auto", "list"]
+)
+@pytest.mark.parametrize(
+    ("background", "foreground", "mode"),
+    [("#191724", "#ecf0f1", "dark"), ("#ecf0f1", "#191724", "light")],
+    ids=["dark", "light"],
+)
+def test_mode_follows_the_colors_when_not_stored(
+    tmp_path, stored, background, foreground, mode
+):
+    colors = _BLACK | {"color0": background, "color7": foreground}
+    path = tmp_path / "colors.json"
+    path.write_text(json.dumps({"colors": colors, **stored}), encoding="utf-8")
+    assert ColorScheme.load(str(path)).mode == mode

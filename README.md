@@ -181,7 +181,10 @@ colorice ~/wallpapers
 colorice ~/wallpapers/ocean.png -q -o -
 
 # Light theme with specific moods
-colorice wallpaper.jpg --light -m vibrant,cool
+colorice wallpaper.jpg --mode light -m vibrant,cool
+
+# Let colorice select the dark or the light theme for the wallpaper
+colorice wallpaper.jpg --mode auto
 
 # Re-apply existing scheme to templates (no image needed)
 colorice --apply
@@ -306,12 +309,14 @@ The `[defaults]` table of `config.toml` holds options you would otherwise pass o
 [defaults]
 moods = ["muted", "cool"]   # the palettes offered, in order, as with -m muted,cool
 min_contrast = 4.5          # as with --min-contrast 4.5
+mode = "auto"               # as with --mode auto
 ```
 
 - `moods`: a list of mood names (`colorice --list-moods` shows them). With `--no-preview` or `-q` the first one is used.
 - `min_contrast`: the contrast target, a number.
+- `mode`: `dark` gives a dark theme, and `light` gives a light theme. With `auto`, colorice selects the light theme when the wallpaper is bright, and the dark theme when it is not.
 
-A flag on the command line wins over `[defaults]`, and `[defaults]` wins over the built-in values (`vibrant,muted,warm,cool` and `7.0`). Any other key is an error.
+A flag on the command line has priority over `[defaults]`, and `[defaults]` has priority over the built-in values (`vibrant,muted,warm,cool`, `7.0` and `dark`). Any other key is an error.
 
 ## How it works
 

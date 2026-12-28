@@ -16,6 +16,7 @@
 # [defaults]
 # moods = ["vibrant", "muted"]   # the palettes offered, in order (-m)
 # min_contrast = 4.5             # the contrast target (--min-contrast)
+# mode = "auto"                  # the theme: dark, light or auto (--mode)
 
 # [variables] holds your own text, written {name} in any template or hook.
 # [variables]

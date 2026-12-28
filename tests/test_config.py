@@ -88,6 +88,7 @@ mid = "swww img {wallpaper}"
 [defaults]
 moods = ["warm", "cool"]
 min_contrast = 4.5
+mode = "auto"
 
 [variables]
 font = "Monospace 10"
@@ -104,19 +105,22 @@ font = "Monospace 10"
         ("alpha", ""),
         ("mid", "swww img {wallpaper}"),
     ]
-    assert config.defaults == Defaults(moods=("warm", "cool"), min_contrast=4.5)
+    assert config.defaults == Defaults(
+        moods=("warm", "cool"), min_contrast=4.5, mode="auto"
+    )
     assert config.variables == {"font": "Monospace 10"}
 
 
 @pytest.mark.parametrize(
-    ("line", "key"),
+    ("line", "named"),
     [
-        ("colors = 6", "colors"),
-        ('moods = "warm"', "moods"),
-        ('moods = ["warm", 1]', "moods"),
-        ("moods = []", "moods"),
-        ('min_contrast = "7"', "min_contrast"),
-        ("min_contrast = true", "min_contrast"),
+        ("colors = 6", "'colors'"),
+        ('moods = "warm"', "'moods'"),
+        ('moods = ["warm", 1]', "'moods'"),
+        ("moods = []", "'moods'"),
+        ('min_contrast = "7"', "'min_contrast'"),
+        ("min_contrast = true", "'min_contrast'"),
+        ('mode = "dim"', "'mode'.*dark, light, auto"),
     ],
     ids=[
         "unknown key",
@@ -125,12 +129,13 @@ font = "Monospace 10"
         "moods empty",
         "min_contrast string",
         "min_contrast boolean",
+        "unknown mode",
     ],
 )
-def test_bad_defaults_raise(tmp_path, line, key):
+def test_bad_defaults_raise(tmp_path, line, named):
     path = tmp_path / "config.toml"
     path.write_text(f"[defaults]\n{line}\n", encoding="utf-8")
-    with pytest.raises(ValueError, match=f"'{key}'"):
+    with pytest.raises(ValueError, match=named):
         load_config(str(path))
 
 

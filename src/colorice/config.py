@@ -9,7 +9,11 @@ from dataclasses import dataclass, field
 from importlib.resources.abc import Traversable
 
 from colorice.paths import default_config_path, default_template_dir
+from colorice.scheme import MODES
 from colorice.templates.names import RESERVED_NAMES
+
+# The modes a run can ask for; with auto the image decides.
+MODE_CHOICES = (*MODES, "auto")
 
 # $NAME or ${NAME}; a $ before anything else is not a variable.
 _VARIABLE_RE = re.compile(r"\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})", re.ASCII)
@@ -27,6 +31,7 @@ class Defaults:
 
     moods: tuple[str, ...] | None = None
     min_contrast: float | None = None
+    mode: str | None = None
 
 
 def _mood_names(value: object) -> tuple[str, ...] | None:
@@ -47,11 +52,17 @@ def _number(value: object) -> float | None:
     return None
 
 
+def _mode(value: object) -> str | None:
+    """value itself when it is one of MODE_CHOICES."""
+    return value if value in MODE_CHOICES else None
+
+
 # Each [defaults] key: what its value must be, and the reader that returns the
-# value, or None when it has the wrong type.
+# value, or None when it is anything else.
 _DEFAULT_KEYS: dict[str, tuple[str, Callable[[object], object]]] = {
     "moods": ("a non-empty list of mood names", _mood_names),
     "min_contrast": ("a number", _number),
+    "mode": (f"one of {', '.join(MODE_CHOICES)}", _mode),
 }
 _VALID_DEFAULT_KEYS = f"valid keys: {', '.join(_DEFAULT_KEYS)}"
 
@@ -182,7 +193,7 @@ def _defaults(table: object, config_path: str) -> Defaults:
 
 
 def _default(key: str, value: object, config_path: str) -> object:
-    """One [defaults] value, read; an unknown key or a wrong type is a ValueError."""
+    """One [defaults] value, read; an unknown key or a wrong value is a ValueError."""
     if key not in _DEFAULT_KEYS:
         raise ValueError(
             f"Unknown key '{key}' in [defaults] in {config_path}"
