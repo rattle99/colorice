@@ -23,12 +23,29 @@ _IMAGE_LIGHTNESS = (0.20, 0.80)
 _DARK_BG_LIGHTNESS = (0.15, 0.28)
 # With more chroma a dark background reads as maroon or navy, not as a tint.
 _DARK_BG_MAX_CHROMA = 0.03
+# A color with less chroma looks gray, and its hue is an accident.
+_NEAR_GRAY_CHROMA = 0.02
+
+
+def snap_near_grays(colors: list[np.ndarray]) -> list[np.ndarray]:
+    """The colors, each nearly gray one replaced by the exact gray of its lightness.
+
+    Without this a mood gives a black-and-white image a tint, because it
+    multiplies the chroma and turns the hue.
+    """
+    return [
+        np.array([c[0], 0.0, 0.0]) if oklab_chroma(c) < _NEAR_GRAY_CHROMA else c
+        for c in colors
+    ]
 
 
 def _pick_background(
     colors: list[np.ndarray], light: bool, *, mean_lightness: float
 ) -> np.ndarray:
-    """Pick background color: hue of the darkest (or lightest for light themes)."""
+    """Pick background color: hue of the darkest (or lightest for light themes).
+
+    An exactly gray one gives an exactly gray background.
+    """
     if light:
         # Floor at 0.93 (the wallpaper's lightest is at least this bright);
         # cap at 0.97 so bg isn't pure white — leaves room for bright_fg above it.
@@ -38,9 +55,9 @@ def _pick_background(
         bg = min(colors, key=lambda c: float(c[0]))
         L = float(np.interp(mean_lightness, _IMAGE_LIGHTNESS, _DARK_BG_LIGHTNESS))
 
-    C = max(
-        oklab_chroma(bg) * 0.7, 0.015
-    )  # gentle reduction with chroma floor for visible tint
+    C = oklab_chroma(bg)
+    if C > 0:
+        C = max(C * 0.7, 0.015)  # gentle reduction with chroma floor for visible tint
     if not light:
         C = min(C, _DARK_BG_MAX_CHROMA)
     h = oklab_hue(bg)

@@ -5,8 +5,8 @@ import pytest
 
 from colorice.contrast import contrast_ratio
 from colorice.extraction import fill_color_gaps
-from colorice.oklab import hex_to_oklab, oklab_chroma, srgb_to_oklab
-from colorice.palette import assign_ansi_roles
+from colorice.oklab import hex_to_oklab, oklab_chroma, oklab_from_lch, srgb_to_oklab
+from colorice.palette import assign_ansi_roles, snap_near_grays
 
 
 def _make_diverse_colors() -> list[np.ndarray]:
@@ -76,6 +76,13 @@ def test_dark_background_follows_the_image(mean_lightness, expected):
     background = hex_to_oklab(palette[0])
     assert background[0] == pytest.approx(expected, abs=0.005)
     assert oklab_chroma(background) <= 0.035
+
+
+def test_near_grays_become_gray():
+    near_gray, tinted = (oklab_from_lch(0.4, chroma, 250) for chroma in (0.019, 0.021))
+    snapped, kept = snap_near_grays([near_gray, tinted])
+    np.testing.assert_array_equal(snapped, [0.4, 0.0, 0.0])
+    np.testing.assert_array_equal(kept, tinted)
 
 
 def test_monotone_image():
