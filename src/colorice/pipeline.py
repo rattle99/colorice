@@ -9,8 +9,6 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import Any
 
-import numpy as np
-
 from colorice.cache import get_cache_key, load_cached, save_cache
 from colorice.config import Defaults
 from colorice.extraction import Extraction, extract, fill_color_gaps
@@ -65,17 +63,18 @@ def extract_colors(image: str, *, n_colors: int) -> tuple[Extraction, bool]:
 
 
 def build_palette(
-    extracted: list[np.ndarray],
+    extraction: Extraction,
     mood: BaseMood,
     *,
     min_contrast: float,
     light: bool,
     semantic: bool,
 ) -> list[str]:
-    """One mood's 16 hex colours from extracted Oklab colours."""
-    colors = fill_color_gaps(extracted) if semantic else extracted
+    """One mood's 16 hex colours from an image's Extraction."""
+    colors = fill_color_gaps(extraction.colors) if semantic else extraction.colors
     return assign_ansi_roles(
         mood.transform(colors),
+        mean_lightness=extraction.mean_lightness,
         min_contrast=min_contrast,
         light=light,
         semantic=semantic,
@@ -95,7 +94,7 @@ def generate(image: str, options: Options) -> Generated:
             wallpaper=wallpaper,
             mood=mood.name,
             colors=build_palette(
-                extraction.colors,
+                extraction,
                 mood,
                 min_contrast=options.min_contrast,
                 light=options.light,

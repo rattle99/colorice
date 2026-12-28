@@ -16,24 +16,33 @@ from colorice.oklab import (
     oklab_to_hex,
 )
 
+# A brighter image gets a lighter dark background: as the image's mean lightness
+# goes over the first range, the background's goes over the second in a straight
+# line, and stays at the nearer end outside it.
+_IMAGE_LIGHTNESS = (0.20, 0.80)
+_DARK_BG_LIGHTNESS = (0.15, 0.28)
+# With more chroma a dark background reads as maroon or navy, not as a tint.
+_DARK_BG_MAX_CHROMA = 0.03
 
-def _pick_background(colors: list[np.ndarray], light: bool = False) -> np.ndarray:
-    """Pick background color: darkest (or lightest for light themes)."""
+
+def _pick_background(
+    colors: list[np.ndarray], light: bool, *, mean_lightness: float
+) -> np.ndarray:
+    """Pick background color: hue of the darkest (or lightest for light themes)."""
     if light:
         # Floor at 0.93 (the wallpaper's lightest is at least this bright);
         # cap at 0.97 so bg isn't pure white — leaves room for bright_fg above it.
         bg = max(colors, key=lambda c: float(c[0]))
         L = min(max(float(bg[0]), 0.93), 0.97)
     else:
-        # Cap at 0.15 (force bg dark even if wallpaper isn't); floor at 0.06
-        # so bg isn't near-pitch-black, which makes everything else strain
-        # for contrast and produces dim color8.
         bg = min(colors, key=lambda c: float(c[0]))
-        L = max(min(float(bg[0]), 0.15), 0.06)
+        L = float(np.interp(mean_lightness, _IMAGE_LIGHTNESS, _DARK_BG_LIGHTNESS))
 
     C = max(
         oklab_chroma(bg) * 0.7, 0.015
     )  # gentle reduction with chroma floor for visible tint
+    if not light:
+        C = min(C, _DARK_BG_MAX_CHROMA)
     h = oklab_hue(bg)
     return gamut_clamp(oklab_from_lch(L, C, h))
 
@@ -100,13 +109,14 @@ def _assign_semantic(
     colors: list[np.ndarray],
     min_contrast: float,
     light: bool,
+    mean_lightness: float,
 ) -> list[str]:
     """Semantic assignment — colors mapped to ANSI slots by hue zone.
 
     Red always looks red, green looks green, etc.
     Missing hue sectors are synthesized.
     """
-    bg = _pick_background(colors, light)
+    bg = _pick_background(colors, light, mean_lightness=mean_lightness)
     fg = _pick_foreground(colors, bg, min_contrast, light)
 
     remaining = [
@@ -136,13 +146,14 @@ def _assign_aesthetic(
     colors: list[np.ndarray],
     min_contrast: float,
     light: bool,
+    mean_lightness: float,
 ) -> list[str]:
     """Aesthetic assignment — colors sorted by lightness, no hue enforcement.
 
     Produces palettes that closely match the wallpaper's actual colors.
     Color1 might be purple, color2 might be pink — semantics are ignored.
     """
-    bg = _pick_background(colors, light)
+    bg = _pick_background(colors, light, mean_lightness=mean_lightness)
     fg = _pick_foreground(colors, bg, min_contrast, light)
 
     # Filter out colors too close to bg/fg
@@ -293,6 +304,8 @@ def validate_palette(hex_colors: list[str], min_distance: float = 0.04) -> list[
 
 def assign_ansi_roles(
     colors: list[np.ndarray],
+    *,
+    mean_lightness: float,
     min_contrast: float = 7.0,
     light: bool = False,
     semantic: bool = False,
@@ -300,12 +313,14 @@ def assign_ansi_roles(
     """Assign 16 ANSI colors from extracted Oklab colors.
 
     Args:
+        mean_lightness: The image's mean Oklab lightness, which sets how dark a
+                        dark background is.
         semantic: If True, enforce hue-zone mapping (red looks red, etc).
                   If False, assign aesthetically (wallpaper-matching, like pywal).
 
     Returns list of 16 hex strings (color0 through color15).
     """
     if semantic:
-        return _assign_semantic(colors, min_contrast, light)
+        return _assign_semantic(colors, min_contrast, light, mean_lightness)
     else:
-        return _assign_aesthetic(colors, min_contrast, light)
+        return _assign_aesthetic(colors, min_contrast, light, mean_lightness)

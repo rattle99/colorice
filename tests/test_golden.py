@@ -1,10 +1,12 @@
 """Golden palette snapshots on generated images.
 
-The snapshot holds each image's extracted colours and the 16 colours for every
-mood, mode and slot assignment. Rewrite it with: pytest --update-golden
+The snapshot holds each image's Extraction, with rounded numbers, and the 16
+colours built from it for every mood, mode and slot assignment. Rewrite it with:
+pytest --update-golden
 """
 
 import json
+from collections.abc import Iterable
 from itertools import product
 from pathlib import Path
 
@@ -68,17 +70,26 @@ def _key(*parts: str) -> str:
     return " ".join(parts)
 
 
-def _rounded(color: np.ndarray) -> list[float]:
+def _rounded(values: Iterable[float]) -> list[float]:
     # Adding 0.0 turns -0.0 into 0.0, whose sign would still flip the hue of a gray.
-    return [round(float(v), 6) + 0.0 for v in color]
+    return [round(float(v), 6) + 0.0 for v in values]
 
 
-def _palette(
-    stored: list[list[float]], mood: str, mode: str, assignment: str
-) -> list[str]:
-    extracted = [np.array(c) for c in stored]
+def _stored(extraction: Extraction) -> dict:
+    """The extraction as JSON values with rounded numbers."""
+    [mean_lightness] = _rounded([extraction.mean_lightness])
+    return {
+        "colors": [_rounded(c) for c in extraction.colors],
+        "shares": _rounded(extraction.shares),
+        "mean_lightness": mean_lightness,
+    }
+
+
+def _palette(stored: dict, mood: str, mode: str, assignment: str) -> list[str]:
+    """The palette built from an extraction in the form of _stored."""
+    colors = [np.array(c) for c in stored["colors"]]
     return build_palette(
-        extracted,
+        Extraction(**(stored | {"colors": colors})),
         MoodRegistry.get(mood),
         min_contrast=MIN_CONTRAST,
         light=MODES[mode],
@@ -86,20 +97,17 @@ def _palette(
     )
 
 
-def _build_snapshot(
-    extractions: dict[str, Extraction],
-) -> dict[str, dict[str, list]]:
-    """Every image's rounded colours and the palettes built from them."""
+def _build_snapshot(extractions: dict[str, Extraction]) -> dict[str, dict]:
+    """Every image's rounded extraction and the palettes built from it."""
     extracted, palettes = {}, {}
     for image, extraction in extractions.items():
-        stored = [_rounded(c) for c in extraction.colors]
-        extracted[image] = stored
+        extracted[image] = stored = _stored(extraction)
         for variant in product(MOODS, MODES, ASSIGNMENTS):
             palettes[_key(image, *variant)] = _palette(stored, *variant)
     return {"extracted": extracted, "palettes": palettes}
 
 
-def _format(snapshot: dict[str, dict[str, list]]) -> str:
+def _format(snapshot: dict[str, dict]) -> str:
     """JSON with one entry per line, so a changed palette is a one-line diff."""
     groups = []
     for group, entries in snapshot.items():
@@ -156,7 +164,7 @@ def test_palette_matches_snapshot(golden, image, mood, mode, assignment):
 @pytest.mark.parametrize("image", _STABLE_EXTRACTIONS)
 def test_stable_extraction_matches_snapshot(golden, extractions, image):
     got = np.array(extractions[image].colors)
-    stored = np.array(golden["extracted"][image])
+    stored = np.array(golden["extracted"][image]["colors"])
     assert len(got) == len(stored)
     moved = max(_nearest(got, stored).max(), _nearest(stored, got).max())
     assert moved <= STABLE_DISTANCE, f"{image}: moved {moved:.3f}"
@@ -165,7 +173,7 @@ def test_stable_extraction_matches_snapshot(golden, extractions, image):
 @pytest.mark.parametrize("image", _UNSTABLE_EXTRACTIONS)
 def test_unstable_extraction_stays_on_image(golden, image_paths, extractions, image):
     got = np.array(extractions[image].colors)
-    assert len(got) == len(golden["extracted"][image])
+    assert len(got) == len(golden["extracted"][image]["colors"])
     # Every unstable image spreads over lightness, so that is the range checked.
     pixels = srgb_to_oklab(_load_image(str(image_paths[image]))).reshape(-1, 3)
     assert _nearest(got, pixels).max() <= PIXEL_DISTANCE

@@ -161,7 +161,7 @@ def _thumbnail(path: Path) -> str:
 
 def build_entry(name: str, path: Path) -> Entry:
     """Extract one image and build its palettes; ValueError or OSError if unusable."""
-    extracted = extract_image(path).colors
+    extraction = extract_image(path)
     palettes = [
         Palette(
             kind,
@@ -169,7 +169,7 @@ def build_entry(name: str, path: Path) -> Entry:
             mode,
             _palette_swatches(
                 build_palette(
-                    extracted,
+                    extraction,
                     MoodRegistry.get(mood),
                     min_contrast=MIN_CONTRAST,
                     light=light,
@@ -184,7 +184,7 @@ def build_entry(name: str, path: Path) -> Entry:
     return Entry(
         name=name,
         thumbnail=_thumbnail(path),
-        extracted=[Swatch(oklab_to_hex(c)) for c in extracted],
+        extracted=[Swatch(oklab_to_hex(c)) for c in extraction.colors],
         palettes=palettes,
     )
 
