@@ -1,6 +1,7 @@
 " colorice theme — generated from {wallpaper}
 " Usage: run "colorice --apply --dry-run" for the line that loads this file.
 
+set background={mode}
 highlight clear
 if exists("syntax_on")
   syntax reset
@@ -29,9 +30,9 @@ let s:br_cyan  = "{color14}"
 let s:br_white = "{color15}"
 
 " UI accent tones — derived from palette
-let s:bg_dim   = "{background.lighten_4}"
-let s:bg_light = "{background.lighten_8}"
-let s:sel      = "{background.lighten_15}"
+let s:bg_dim   = "{background.away_4}"
+let s:bg_light = "{background.away_8}"
+let s:sel      = "{background.away_15}"
 let s:comment  = "{color8.darken_15}"
 let s:delim    = "{color8.darken_8}"
 let s:linenr   = "{color8.darken_25}"

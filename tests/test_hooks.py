@@ -20,8 +20,16 @@ from colorice.templates.applicator import apply_all_templates
         ("echo {{color0}} }}", "echo {{color0}} }}"),
         ("echo {unknown}", "echo {unknown}"),
         ("echo {background} {color1.strip}", "echo '#191724' ff4971"),
+        ("echo prefer-{mode}", "echo prefer-dark"),
     ],
-    ids=["quoted value", "shell variable", "doubled braces", "unknown", "modifier"],
+    ids=[
+        "quoted value",
+        "shell variable",
+        "doubled braces",
+        "unknown",
+        "modifier",
+        "mode",
+    ],
 )
 def test_substitute(sample_scheme, command, expected):
     scheme = dataclasses.replace(sample_scheme, wallpaper="/walls/my wall's.jpg")

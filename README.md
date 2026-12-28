@@ -198,7 +198,7 @@ colorice wallpaper.jpg --dry-run --apply
 
 ## Template system
 
-Colorice includes a pywal-style template engine. Templates use `{color0}` through `{color15}`, `{background}`, `{foreground}`, `{cursor}`, and `{wallpaper}` placeholders, and your own values from `[variables]` (see [Variables](#variables)).
+Colorice includes a pywal-style template engine. Templates use the placeholders `{color0}` to `{color15}`, `{background}`, `{foreground}`, `{cursor}`, `{wallpaper}` and `{mode}` (`dark` or `light`), and your values from `[variables]` (see [Variables](#variables)).
 
 Edit `~/.config/colorice/config.toml` to map templates to output paths:
 
@@ -226,6 +226,7 @@ Templates support Oklab color manipulation filters for deriving colors beyond th
 {color0.darken_10}            Decrease lightness by 0.10
 {color1.saturate_15}          Increase chroma by 0.15
 {color5.desaturate_10}        Decrease chroma by 0.10
+{background.away_8}           The same as lighten_8 in a dark scheme, and as darken_8 in a light scheme
 {color4.lighten_20.strip}     Manipulation + format modifier
 ```
 
@@ -298,7 +299,7 @@ gtk_font = "gsettings set org.gnome.desktop.interface monospace-font-name {font}
 
 A template uses it the same way: the line `font = {font}` under `[global]` in your copy of `dunst-colors.conf` renders as `font = JetBrains Mono 11`. Every template can use a variable, bundled or your own, and so can every hook, where the value is quoted for the shell like any other placeholder.
 
-- **Names**: letters, digits and underscores, not starting with a digit. The names colorice fills in itself are refused: `color0` to `color15`, `background`, `foreground`, `cursor`, `wallpaper` and `alpha`, and also `mode`, `accent`, `on_accent`, `surface`, `surface_alt`, `selection`, `border`, `muted`, `error`, `warning` and `success`, which are kept for a later version.
+- **Names**: letters, digits and underscores, not starting with a digit. You cannot use the names that colorice fills in: `color0` to `color15`, `background`, `foreground`, `cursor`, `wallpaper`, `mode` and `alpha`. You also cannot use `accent`, `on_accent`, `surface`, `surface_alt`, `selection`, `border`, `muted`, `error`, `warning` and `success`, because a later version will use them.
 - **Values**: text, in quotes. A variable takes no modifiers, so `{font.strip}` stays as written.
 
 ### Defaults

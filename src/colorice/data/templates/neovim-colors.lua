@@ -3,7 +3,7 @@
 
 vim.cmd("highlight clear")
 if vim.fn.exists("syntax_on") == 1 then vim.cmd("syntax reset") end
-vim.opt.background = "dark"
+vim.opt.background = "{mode}"
 vim.opt.termguicolors = true
 vim.g.colors_name = "colorice"
 
@@ -31,9 +31,9 @@ local c = {{
 }}
 
 -- UI accent tones — derived from palette
-local bg_dim   = "{background.lighten_4}"
-local bg_light = "{background.lighten_8}"
-local sel      = "{background.lighten_15}"
+local bg_dim   = "{background.away_4}"
+local bg_light = "{background.away_8}"
+local sel      = "{background.away_15}"
 local comment  = "{color8.darken_15}"
 local delim    = "{color8.darken_8}"
 local linenr   = "{color8.darken_25}"

@@ -21,7 +21,7 @@ from colorice.oklab import (
 from colorice.scheme import ColorScheme
 from colorice.templates.names import COLOR_NAMES
 
-_STEP = r"\.(?:lighten|darken|saturate|desaturate)_\d+"
+_STEP = r"\.(?:lighten|darken|saturate|desaturate|away)_\d+"
 
 # Regex to find manipulation requests: a chain of steps, then alpha_N with an
 # optional .strip, or one format modifier; alpha_N may also follow the name.
@@ -35,7 +35,7 @@ _MANIPULATION_RE = re.compile(
     r")\}"
 )
 
-_MANIPULATIONS = {"lighten", "darken", "saturate", "desaturate"}
+_MANIPULATIONS = {"lighten", "darken", "saturate", "desaturate", "away"}
 
 
 def _format_modifiers(name: str, hex_color: str) -> dict[str, str]:
@@ -89,7 +89,7 @@ def _compute_manipulation(hex_color: str, op: str, amount: int) -> str:
 
 
 def _base_variables(scheme: ColorScheme) -> dict[str, str]:
-    """Build base variables: color0-15, special names, wallpaper, alpha."""
+    """Build base variables: color0-15, special names, wallpaper, mode, alpha."""
     variables: dict[str, str] = {}
 
     for i, color in enumerate(scheme.colors):
@@ -99,6 +99,7 @@ def _base_variables(scheme: ColorScheme) -> dict[str, str]:
     variables["foreground"] = scheme.foreground
     variables["cursor"] = scheme.cursor
     variables["wallpaper"] = scheme.wallpaper
+    variables["mode"] = scheme.mode
     variables["alpha"] = "100"
 
     return variables
@@ -131,6 +132,9 @@ def build_variables(
         if name in variables:
             variables.update(_format_modifiers(name, variables[name]))
 
+    # away_N leaves the background's side of the lightness range.
+    away = "darken" if scheme.mode == "light" else "lighten"
+
     # Scan template for manipulation requests and compute them lazily
     for match in _MANIPULATION_RE.finditer(template_content):
         full_key = match.group(1)
@@ -150,6 +154,7 @@ def build_variables(
         current_hex = base_hex
         for manip in manip_parts:
             op, _, amount_str = manip.partition("_")
+            op = away if op == "away" else op
             current_hex = _compute_manipulation(current_hex, op, int(amount_str))
 
         # Store the full manipulation chain result

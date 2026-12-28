@@ -4,9 +4,10 @@ Every template renders all of its placeholders. The Hyprland and Waybar colour
 files bind each scheme name to its own colour, in a form the program reads. The
 colours-only dunst, cava and picom files set nothing but colours, quoted the way
 each program needs. A wallpaper path that holds */ cannot end a comment early in
-the rofi and waybar files. The bundled config names only templates that exist,
-none of its entries is active, its hooks are the ten reload hooks, in order, and
-README.md shows each of their lines as written.
+the rofi and waybar files. The editor themes follow the scheme's mode. The bundled
+config names only templates that exist, none of its entries is active, its hooks
+are the ten reload hooks, in order, and README.md shows each of their lines as
+written.
 """
 
 import importlib.resources
@@ -18,7 +19,8 @@ from pathlib import Path
 
 import pytest
 
-from colorice.scheme import ColorScheme
+from colorice.oklab import hex_to_oklab, oklab_lightness
+from colorice.scheme import MODES, ColorScheme
 from colorice.templates.manifest import packaged_templates
 from colorice.templates.pywal_compat import render
 
@@ -30,7 +32,7 @@ _README = Path(__file__).resolve().parent.parent / "README.md"
 # Only names the engine knows count: rendered Lua, CSS and KDL keep plain braces.
 # Anything may follow the name, so a mistyped modifier is caught as well.
 _KNOWN_PLACEHOLDER_RE = re.compile(
-    r"\{(?:color\d+|background|foreground|cursor|wallpaper|alpha)[\w.]*\}"
+    r"\{(?:color\d+|background|foreground|cursor|wallpaper|mode|alpha)[\w.]*\}"
 )
 
 # Matches commented entries too, since every bundled [[templates]] block is commented out.
@@ -152,6 +154,47 @@ def test_waybar_colors_have_no_custom_properties(sample_scheme):
     text = _render_bundled(sample_scheme, "waybar-colors.css")
     assert not re.search(r"^\s*--", text, re.MULTILINE)
     assert ":root" not in text
+
+
+@pytest.fixture(params=MODES)
+def mode_scheme(request, sample_scheme) -> ColorScheme:
+    """sample_scheme, then a light scheme: its colours reversed, so on white."""
+    if request.param == "dark":
+        return sample_scheme
+    return replace(sample_scheme, mode="light", colors=sample_scheme.colors[::-1])
+
+
+# Vim resets its groups for the current 'background' at "highlight clear", so the
+# option comes first.
+@pytest.mark.parametrize(
+    ("name", "lines"),
+    [
+        ("neovim-colors.lua", '\nvim.opt.background = "{}"\n'),
+        ("vim-colors.vim", "\nset background={}\nhighlight clear\n"),
+    ],
+    ids=["neovim-colors.lua", "vim-colors.vim"],
+)
+def test_editor_theme_names_the_mode(mode_scheme, name, lines):
+    assert lines.format(mode_scheme.mode) in _render_bundled(mode_scheme, name)
+
+
+# The selection, and the middle of the airline bar.
+@pytest.mark.parametrize(
+    ("name", "shade"),
+    [
+        ("neovim-colors.lua", "local sel"),
+        ("vim-colors.vim", "let s:sel"),
+        ("airline-theme.vim", "let s:line_bg"),
+    ],
+    ids=["neovim-colors.lua", "vim-colors.vim", "airline-theme.vim"],
+)
+def test_editor_shade_stands_out_from_the_background(mode_scheme, name, shade):
+    text = _render_bundled(mode_scheme, name)
+    [color] = re.findall(rf'^{shade} *= "(.*)"$', text, re.MULTILINE)
+    shade_l, background_l = (
+        oklab_lightness(hex_to_oklab(c)) for c in (color, mode_scheme.background)
+    )
+    assert abs(shade_l - background_l) >= 0.07
 
 
 def _starter_config() -> dict:
