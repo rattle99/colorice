@@ -63,7 +63,8 @@ def test_enforce_contrast_preserves_good_contrast():
 
 
 @pytest.mark.parametrize(
-    ("bg", "expected"), [("#333333", "#ffffff"), ("#cccccc", "#000000")]
+    ("bg", "expected"),
+    [("#333333", "#ffffff"), ("#4169e1", "#ffffff"), ("#cccccc", "#000000")],
 )
 def test_enforce_contrast_falls_back_to_white_or_black(bg, expected):
     """An unreachable target gives the extreme on the far side of the background."""

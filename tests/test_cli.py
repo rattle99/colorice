@@ -163,6 +163,7 @@ def test_folder_run_avoids_saved_wallpaper(
         ("empty", [], None),
         (None, ["-m", "vibrant,nope"], None),
         (None, [], "[defaults]\ncolors = 6\n"),
+        (None, [], '[overrides]\nbackground = "black"\n'),
         (None, ["--config", "missing.toml"], None),
     ],
     ids=[
@@ -170,6 +171,7 @@ def test_folder_run_avoids_saved_wallpaper(
         "empty folder",
         "unknown mood",
         "unknown defaults key",
+        "bad override",
         "missing --config",
     ],
 )
@@ -186,7 +188,8 @@ def test_bad_input_exits_cleanly(
     with pytest.raises(SystemExit) as exit_info:
         main([str(path), *flags, "-o", str(output)])
     assert exit_info.value.code == 1
-    assert capsys.readouterr().err.startswith("Error:")
+    [line] = capsys.readouterr().err.splitlines()
+    assert line.startswith("Error:")
     assert not output.exists()
     # Moods and config are checked before extraction, so nothing was cached either.
     assert not os.path.exists(cache_dir())
@@ -338,6 +341,34 @@ def test_defaults_unless_flag_given(image, capsys, flags, mood, mode, strength):
     )
     main([*run, *flags])
     assert capsys.readouterr().out == expected
+
+
+def test_overrides_pin_an_image_run_and_leave_a_scheme_file(
+    image, sample_scheme, tmp_path, capsys
+):
+    config = tmp_path / "pins.toml"
+    config.write_text(
+        '[overrides]\nbackground = "#000000"\ncursor = "#ffcc00"\n', encoding="utf-8"
+    )
+    liked = tmp_path / "liked.json"
+    sample_scheme.write(str(liked))
+    flags = ["--config", str(config), "-q", "-o", "-"]
+    main([str(image), *flags])
+    data = json.loads(capsys.readouterr().out)
+    assert data["colors"]["color0"] == "#000000"
+    assert data["special"]["cursor"] == "#ffcc00"
+    main(["--scheme", str(liked), *flags])
+    assert json.loads(capsys.readouterr().out) == sample_scheme.to_json()
+
+
+@pytest.mark.parametrize(("flags", "warnings"), [([], 1), (["-q"], 0)])
+def test_unreadable_pin_is_reported(image, capsys, flags, warnings):
+    _write_config('[overrides]\nbackground = "#000000"\ncolor1 = "#333333"\n')
+    main([str(image), "--no-preview", "-o", "-", "--mode", "auto", *flags])
+    err = capsys.readouterr().err
+    assert err.count("color1 (red) is pinned to #333333") == warnings
+    # The pinned background decided the mode, not the image.
+    assert "Picked" not in err
 
 
 @pytest.mark.parametrize(

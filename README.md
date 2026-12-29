@@ -126,7 +126,7 @@ Add each line to the config of its app.
 
 Each run rewrites the rendered files at the same paths, so the lines you added keep working. The starter hooks then reload kitty, Hyprland, i3, sway, waybar, polybar, picom, dunst, mako and cava when they are running, so those apps pick up the new colours. `colorice --apply` re-applies the saved scheme without extracting again.
 
-To keep a scheme you like, copy `~/.local/share/colorice/colors.json` somewhere else; `colorice --scheme <copy> --apply` makes it the saved scheme again and applies it. A pywal `colors.json` loads too, with background, foreground and cursor taken from its 16 colours. A scheme whose wallpaper path holds a control character or a line break is refused.
+To keep a scheme you like, copy `~/.local/share/colorice/colors.json` somewhere else; `colorice --scheme <copy> --apply` makes it the saved scheme again and applies it. You can also use a pywal `colors.json`. For this file, the background and the foreground come from the 16 colors, and the cursor comes from the `special` colors. A scheme whose wallpaper path holds a control character or a line break is refused.
 
 The colorice files stay separate from the files of each app. In most apps, the only change in the config is the short line that loads the colorice file. If you remove colorice, each app keeps its last colors, because the colorice file stays in the config folder.
 
@@ -323,6 +323,22 @@ strength = 0.5              # as with --strength 0.5
 - `strength`: a number from `0` to `1`. With `0`, each color slot keeps the hue of the wallpaper color, and with `1`, red is red and green is green.
 
 A flag on the command line has priority over `[defaults]`, and `[defaults]` has priority over the built-in values (`vibrant,muted,warm,cool`, `7.0`, `dark` and `0`). Any other key is an error.
+
+### Overrides
+
+The `[overrides]` table of `config.toml` gives a color a fixed value. This pinned color is the same for every wallpaper:
+
+```toml
+[overrides]
+background = "#000000"
+cursor = "#ffcc00"
+```
+
+- **Keys**: `background`, `foreground`, `cursor`, and `color0` to `color15`. `background` is the same color as `color0`, and `foreground` is the same color as `color7`. Use only one of the two names.
+- **Values**: a color in quotes, in the form `#rrggbb`.
+- **Dark or light**: a pinned background decides if the theme is dark or light. Then `--mode` and the `mode` key of `[defaults]` have no effect.
+- **Warnings**: if a pinned color, other than the cursor, is hard to read, colorice prints a warning.
+- **Scheme files**: `[overrides]` has an effect only when colorice reads an image. It does not change a scheme file that you use with `--scheme`.
 
 ## How it works
 

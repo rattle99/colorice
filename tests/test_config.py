@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from colorice.config import ColoriceConfig, Defaults, load_config
+from colorice.config import ColoriceConfig, Defaults, Overrides, load_config
 
 
 def test_missing_config_returns_defaults():
@@ -59,6 +59,7 @@ output = "~/.config/kitty/colors.conf"
     assert config.templates[0].input == "kitty.conf"
     assert config.templates[0].hook is None
     assert config.defaults == Defaults()
+    assert config.overrides == Overrides()
 
 
 def test_load_full_config(tmp_path):
@@ -93,6 +94,11 @@ strength = 1
 
 [variables]
 font = "Monospace 10"
+
+[overrides]
+background = "#000000"
+color7 = "#ABCDEF"
+cursor = "#ffcc00"
 """,
         encoding="utf-8",
     )
@@ -110,6 +116,9 @@ font = "Monospace 10"
         moods=("warm", "cool"), min_contrast=4.5, mode="auto", strength=1.0
     )
     assert config.variables == {"font": "Monospace 10"}
+    assert config.overrides == Overrides(
+        colors={0: "#000000", 7: "#abcdef"}, cursor="#ffcc00"
+    )
 
 
 @pytest.mark.parametrize(
@@ -142,6 +151,39 @@ def test_bad_defaults_raise(tmp_path, line, named):
     path.write_text(f"[defaults]\n{line}\n", encoding="utf-8")
     with pytest.raises(ValueError, match=named):
         load_config(str(path))
+
+
+_OVERRIDE_KEYS = r"valid keys: background, foreground, cursor, color0 to color15\)"
+
+
+@pytest.mark.parametrize(
+    ("text", "named"),
+    [
+        ('[overrides]\ncolor16 = "#000000"', f"'color16'.*{_OVERRIDE_KEYS}"),
+        ("[overrides]\ncolor1 = 0", f"'color1'.*{_OVERRIDE_KEYS}"),
+        ('[overrides]\ncolor1 = "#12345"', f"'color1'.*{_OVERRIDE_KEYS}"),
+        ('[overrides]\ncursor = "red"', f"'cursor'.*{_OVERRIDE_KEYS}"),
+        (
+            '[overrides]\nbackground = "#000000"\ncolor0 = "#000000"',
+            "'background' and 'color0'",
+        ),
+        ('overrides = "#000000"', _OVERRIDE_KEYS),
+    ],
+    ids=[
+        "unknown key",
+        "number",
+        "short hex",
+        "color name",
+        "both names of one color",
+        "not a table",
+    ],
+)
+def test_bad_overrides_raise(tmp_path, text, named):
+    path = tmp_path / "config.toml"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match=named) as error:
+        load_config(str(path))
+    assert f"[overrides] in {path}" in str(error.value)
 
 
 @pytest.mark.parametrize(

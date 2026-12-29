@@ -24,17 +24,21 @@ _LINE_BREAKING_CATEGORIES = frozenset({"Cc", "Zl", "Zp"})
 class ColorScheme:
     """Complete color scheme output.
 
-    A wallpaper path that holds a control character or a line break is a
-    ValueError.
+    The background is color0 and the foreground color7; the cursor is color4
+    unless another color is given. A wallpaper path that holds a control
+    character or a line break is a ValueError.
     """
 
     wallpaper: str
     mood: str
     colors: list[str]  # 16 hex colors, color0-color15
     mode: str = "dark"  # one of MODES
+    cursor: str = ""  # a hex color; empty takes color4
 
     def __post_init__(self) -> None:
         check_wallpaper(self.wallpaper)
+        if not self.cursor:
+            self.cursor = self.colors[4]
 
     @property
     def background(self) -> str:
@@ -43,10 +47,6 @@ class ColorScheme:
     @property
     def foreground(self) -> str:
         return self.colors[7]
-
-    @property
-    def cursor(self) -> str:
-        return self.colors[4]
 
     @property
     def special(self) -> dict[str, str]:
@@ -84,9 +84,10 @@ class ColorScheme:
         """The scheme in a file that write() saved, or in a pywal colors.json.
 
         Raises ValueError naming the file when it cannot be read or is not a
-        scheme. Only the wallpaper, the mood, the mode and the 16 colors are
-        kept: the special colors always follow from the 16, whatever the file
-        says, and so does the mode when the file has none of MODES.
+        scheme. Only the wallpaper, the mood, the mode, the 16 colors and the
+        special cursor color are kept: the background and the foreground always
+        follow from the 16, whatever the file says. So does the mode when the
+        file has none of MODES, and the cursor when the file has no color for it.
         """
         data = _read_json(path)
         if isinstance(data, dict):
@@ -100,6 +101,7 @@ class ColorScheme:
                     mood=mood if isinstance(mood, str) else "unknown",
                     colors=colors,
                     mode=mode if mode in MODES else _mode_of(colors),
+                    cursor=_special_cursor(data.get("special")),
                 )
             except ValueError as e:
                 raise ValueError(f"{path}: {e}") from e
@@ -113,6 +115,17 @@ def check_wallpaper(wallpaper: str) -> None:
             f"The wallpaper path {wallpaper!r} holds a control character"
             " or a line break."
         )
+
+
+def is_hex_color(value: object) -> bool:
+    """Whether value is a '#rrggbb' string."""
+    return isinstance(value, str) and _HEX_COLOR_RE.fullmatch(value) is not None
+
+
+def _special_cursor(special: object) -> str:
+    """The cursor color of a scheme's special object, or "" when it has none."""
+    cursor = special.get("cursor") if isinstance(special, dict) else None
+    return cursor if is_hex_color(cursor) else ""
 
 
 def _mode_of(colors: list[str]) -> str:
@@ -157,6 +170,6 @@ def _color(colors: dict, key: str, path: str) -> str:
             f"Missing '{key}' in {path}. Expected 16 colors (color0-color15)."
         )
     value = colors[key]
-    if isinstance(value, str) and _HEX_COLOR_RE.fullmatch(value):
+    if is_hex_color(value):
         return value
     raise ValueError(f"'{key}' in {path} is {json.dumps(value)}, not a #rrggbb color.")

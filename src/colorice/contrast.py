@@ -34,6 +34,12 @@ def contrast_ratio(hex1: str, hex2: str) -> float:
     return (lighter + 0.05) / (darker + 0.05)
 
 
+def is_dark_background(background: str) -> bool:
+    """Whether white has at least the contrast with this hex color that black has."""
+    white, black = (contrast_ratio(c, background) for c in ("#ffffff", "#000000"))
+    return white >= black
+
+
 def enforce_contrast(
     fg_lab: np.ndarray,
     bg_lab: np.ndarray,
@@ -47,9 +53,10 @@ def enforce_contrast(
     C = oklab_chroma(fg_lab)
     h = oklab_hue(fg_lab)
 
-    # Determine search direction based on bg lightness
-    bg_L = float(bg_lab[0])
-    if bg_L < 0.5:
+    # Search towards the one of white and black that has more contrast with bg:
+    # the other may never reach the target.
+    dark = is_dark_background(bg_hex)
+    if dark:
         # Dark bg: increase fg lightness
         lo, hi = float(fg_lab[0]), 1.0
     else:
@@ -73,19 +80,19 @@ def enforce_contrast(
         if ratio >= min_ratio:
             best = candidate
             best_found = True
-            if bg_L < 0.5:
+            if dark:
                 hi = mid  # try less lightness (closer to original)
             else:
                 lo = mid
         else:
-            if bg_L < 0.5:
+            if dark:
                 lo = mid  # need more lightness
             else:
                 hi = mid
 
     # If no color met the target, fall back to max contrast (white or black)
     if not best_found:
-        if bg_L < 0.5:
+        if dark:
             best = oklab_from_lch(1.0, 0.0, 0.0)  # white
         else:
             best = oklab_from_lch(0.0, 0.0, 0.0)  # black

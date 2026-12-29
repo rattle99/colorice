@@ -90,16 +90,22 @@ def test_bad_file_is_a_value_error(tmp_path, text, named):
     assert named is None or named in str(error.value)
 
 
-def test_pywal_file_takes_special_colors_from_the_sixteen(sample_scheme, tmp_path):
+def test_pywal_file_keeps_only_its_cursor_of_the_special_colors(
+    sample_scheme, tmp_path
+):
     data = sample_scheme.to_json()
     del data["mood"]
-    data["special"] = {"background": "#000000", "foreground": "#ffffff"}
+    data["special"] = dict.fromkeys(("background", "foreground", "cursor"), "#ffcc00")
     data["colors"]["color7"] = "#ABCDEF"
     path = tmp_path / "colors.json"
     path.write_text(json.dumps(data), encoding="utf-8")
     scheme = ColorScheme.load(str(path))
     assert scheme.mood == "unknown"
-    assert scheme.foreground == "#ABCDEF"
+    assert scheme.special == {
+        "background": "#191724",
+        "foreground": "#ABCDEF",
+        "cursor": "#ffcc00",
+    }
 
 
 @pytest.mark.parametrize(

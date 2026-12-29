@@ -19,6 +19,11 @@
 # mode = "auto"                  # the theme: dark, light or auto (--mode)
 # strength = 0.5                 # the hues: the wallpaper's at 0, ANSI at 1 (--strength)
 
+# [overrides] pins colors: they are the same for every wallpaper.
+# [overrides]
+# background = "#000000"         # also decides if the theme is dark or light
+# cursor = "#ffcc00"             # other keys: foreground, color0 to color15
+
 # [variables] holds your own text, written {name} in any template or hook.
 # [variables]
 # font = "Monospace 10"

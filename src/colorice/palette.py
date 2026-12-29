@@ -1,14 +1,18 @@
 """The 16 terminal colors of a palette, from colors in Oklab.
 
 The background comes first, then the six color slots (colorice.slots), then every
-other color, each at a lightness where it can be told from those before it.
+other color, each at a lightness where it can be told from those before it. A
+pinned color takes the place of the one that would be made.
 """
+
+from collections.abc import Mapping
 
 import numpy as np
 
 from colorice.contrast import contrast_ratio, enforce_contrast, enforce_in_gamut
 from colorice.oklab import (
     gamut_clamp,
+    hex_to_oklab,
     hex_to_rgb255,
     oklab_chroma,
     oklab_from_lch,
@@ -37,6 +41,11 @@ _NEAR_GRAY_CHROMA = 0.02
 # WCAG AA for normal text. The color slots are not held to more, because the extra
 # lightness would wash their color out.
 _AA_CONTRAST = 4.5
+# How far the text may be under its target before pin_warnings names it.
+_TEXT_CONTRAST_TOLERANCE = 0.1
+
+# The slots of the background and the text.
+_BACKGROUND, _TEXT = 0, 7
 
 # A lightness is free when it puts the color FREE_DISTANCE from every color placed
 # before it. The free one nearest the usual place is searched for in small steps.
@@ -116,6 +125,10 @@ class _Placer:
         if color is None:
             usual = _clipped(choices[0], between).in_gamut()
             color = enforce_in_gamut(usual, self._background, min_contrast)
+        return self.add(color)
+
+    def add(self, color: np.ndarray) -> np.ndarray:
+        """Add the color as it is."""
         self._placed.append(color)
         return color
 
@@ -149,6 +162,7 @@ def _place_others(
     slots: list[np.ndarray],
     background: np.ndarray,
     *,
+    pinned_text: np.ndarray | None,
     min_contrast: float,
     slot_contrast: float,
     light: bool,
@@ -157,17 +171,20 @@ def _place_others(
     away = -1.0 if light else 1.0
     placer = _Placer(background, slots)
 
-    text = placer.place(
-        *(
-            text_source._replace(chroma=text_source.chroma * share)
-            for share in _TEXT_CHROMA_SHARES
-        ),
-        between=(
-            contrast_limit(text_source, background, min_contrast),
-            _TEXT_END[light],
-        ),
-        min_contrast=min_contrast,
-    )
+    if pinned_text is not None:
+        text = placer.add(pinned_text)
+    else:
+        text = placer.place(
+            *(
+                text_source._replace(chroma=text_source.chroma * share)
+                for share in _TEXT_CHROMA_SHARES
+            ),
+            between=(
+                contrast_limit(text_source, background, min_contrast),
+                _TEXT_END[light],
+            ),
+            min_contrast=min_contrast,
+        )
 
     def place_beyond(
         color: Lch, usual_step: float, end: float, chroma_factor: float = 1.0
@@ -231,8 +248,6 @@ def validate_palette(hex_colors: list[str], min_distance: float = 0.04) -> list[
 
     Returns a list of warning strings for pairs that are too similar.
     """
-    from .oklab import hex_to_oklab
-
     labs = [hex_to_oklab(c) for c in hex_colors]
     warnings = []
 
@@ -248,6 +263,38 @@ def validate_palette(hex_colors: list[str], min_distance: float = 0.04) -> list[
     return warnings
 
 
+def pin_warnings(
+    hex_colors: list[str], pinned: Mapping[int, str], *, min_contrast: float
+) -> list[str]:
+    """A warning for each pinned color that is hard to read on the background.
+
+    hex_colors are the final 16 and pinned the ones of them the user chose, by
+    slot. A pinned background gets a warning when the text made for it is hard
+    to read.
+    """
+    background = hex_colors[_BACKGROUND]
+    contrasts = [contrast_ratio(color, background) for color in hex_colors]
+    warnings = []
+    for slot in sorted(pinned.keys() - {_BACKGROUND}):
+        target = min_contrast if slot == _TEXT else min(min_contrast, _AA_CONTRAST)
+        if contrasts[slot] < target:
+            warnings.append(
+                f"  Warning: {ANSI_SLOT_NAMES[slot]} is pinned to {hex_colors[slot]}: "
+                f"contrast {contrasts[slot]:.1f}:1 with the background "
+                f"(target {target:.1f}:1)"
+            )
+    if (
+        _BACKGROUND in pinned
+        and _TEXT not in pinned
+        and contrasts[_TEXT] < min_contrast - _TEXT_CONTRAST_TOLERANCE
+    ):
+        warnings.append(
+            f"  Warning: on the pinned background {background} the text has a "
+            f"contrast of {contrasts[_TEXT]:.1f}:1 (target {min_contrast:.1f}:1)"
+        )
+    return warnings
+
+
 def assign_ansi_roles(
     colors: list[np.ndarray],
     *,
@@ -255,6 +302,7 @@ def assign_ansi_roles(
     min_contrast: float = 7.0,
     light: bool = False,
     strength: float = 0.0,
+    pinned: Mapping[int, str] | None = None,
 ) -> list[str]:
     """Assign 16 ANSI colors from extracted Oklab colors.
 
@@ -265,13 +313,24 @@ def assign_ansi_roles(
                       slots, the bright colors and color15 need it only up to 4.5.
         strength: How far the hue of each color slot goes from the wallpaper's (0)
                   to the ANSI one (1), where red looks red.
+        pinned: Slot numbers and the '#rrggbb' colors they must have. The other
+                colors are made for a pinned background or text; any other pinned
+                color only takes the place of the one made for its slot.
 
     Returns list of 16 hex strings (color0 through color15).
     """
-    background = _pick_background(colors, light, mean_lightness=mean_lightness)
+    pinned = pinned or {}
+    if _BACKGROUND in pinned:
+        background = hex_to_oklab(pinned[_BACKGROUND])
+    else:
+        background = _pick_background(colors, light, mean_lightness=mean_lightness)
     slot_contrast = min(min_contrast, _AA_CONTRAST)
     text_source = (min if light else max)(colors, key=lambda c: float(c[0]))
-    first_text = enforce_contrast(text_source, background, min_contrast)
+    if _TEXT in pinned:
+        first_text = pinned_text = hex_to_oklab(pinned[_TEXT])
+    else:
+        first_text = enforce_contrast(text_source, background, min_contrast)
+        pinned_text = None
 
     matched = match_slots(colors, avoid=[background, first_text], light=light)
     slots = finish_slots(
@@ -284,9 +343,10 @@ def assign_ansi_roles(
         Lch.of(text_source),
         slots,
         background,
+        pinned_text=pinned_text,
         min_contrast=min_contrast,
         slot_contrast=slot_contrast,
         light=light,
     )
     palette = [background, *slots, text, color8, *brights, color15]
-    return [oklab_to_hex(c) for c in palette]
+    return [pinned.get(slot, oklab_to_hex(c)) for slot, c in enumerate(palette)]

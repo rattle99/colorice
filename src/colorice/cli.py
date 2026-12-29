@@ -12,12 +12,15 @@ library and colorice modules that load none of these packages.
 import argparse
 import os
 import sys
+from collections.abc import Mapping
+from typing import TYPE_CHECKING
 
 from colorice import __version__
 from colorice.config import (
     MODE_CHOICES,
     STRENGTH_RANGE,
     ColoriceConfig,
+    Overrides,
     load_config,
     load_starter_config,
     read_strength,
@@ -31,6 +34,9 @@ from colorice.paths import (
 )
 from colorice.picker import pick_image
 from colorice.scheme import ColorScheme
+
+if TYPE_CHECKING:
+    from colorice.pipeline import Options
 
 # A shell gives a command ended by a fatal signal the status 128 + its number;
 # SIGINT, sent by Ctrl-C, is 2.
@@ -296,7 +302,12 @@ def _run_image(
     """The scheme chosen from the image's moods, saved."""
     if args.colors is not None and (args.colors < 3 or args.colors > 16):
         parser.error("--colors must be between 3 and 16")
-    schemes = _generate(_image_path(args), config, args)
+    image = _image_path(args)
+    # The heavy work begins here: pipeline loads numpy, Pillow and scikit-learn.
+    from colorice.pipeline import resolve_options
+
+    options = resolve_options(_given_options(args), config.defaults)
+    schemes = _generate(image, options, config.overrides, args.quiet)
     if args.no_preview or args.quiet:
         selected = schemes[0]
     else:
@@ -304,16 +315,22 @@ def _run_image(
 
         selected = interactive_select(schemes)
     if not args.quiet:
-        _report_palette(selected.colors)
+        _report_palette(selected.colors, config.overrides.colors, options.min_contrast)
     # Lines about the extraction came first, so an empty line sets this one apart.
     _save(selected, args, blank_before=True)
     return selected
 
 
-def _report_palette(colors: list[str]) -> None:
-    """Name the colors that are hard to tell apart, or say why all are gray."""
-    from colorice.palette import is_gray_palette, validate_palette
+def _report_palette(
+    colors: list[str], pinned: Mapping[int, str], min_contrast: float
+) -> None:
+    """Name the colors that are hard to tell apart, or say why all are gray.
 
+    Then name the pinned ones that are hard to read.
+    """
+    from colorice.palette import is_gray_palette, pin_warnings, validate_palette
+
+    warnings = []
     if is_gray_palette(colors):
         # 16 grays have little room between them, so many are always similar.
         status(
@@ -321,8 +338,10 @@ def _report_palette(colors: list[str]) -> None:
             "Use --strength to add color.",
             quiet=False,
         )
-        return
-    for warning in validate_palette(colors):
+    else:
+        warnings += validate_palette(colors)
+    warnings += pin_warnings(colors, pinned, min_contrast=min_contrast)
+    for warning in warnings:
         print(warning, file=sys.stderr)
 
 
@@ -352,23 +371,22 @@ def _saved_wallpaper(path: str) -> str | None:
 
 
 def _generate(
-    image: str, config: ColoriceConfig, args: argparse.Namespace
+    image: str, options: "Options", overrides: Overrides, quiet: bool
 ) -> list[ColorScheme]:
     """One scheme per mood for image; exits with an error line when that fails."""
-    # The heavy work begins here: pipeline loads numpy, Pillow and scikit-learn.
-    from colorice.pipeline import generate, resolve_options
+    from colorice.pipeline import generate
 
-    options = resolve_options(_given_options(args), config.defaults)
     try:
-        generated = generate(image, options)
+        generated = generate(image, options, overrides)
     except ValueError as e:
         fail(str(e))
     if generated.cached:
-        status(f"Using cached extraction for {image}", args.quiet)
+        status(f"Using cached extraction for {image}", quiet)
     else:
-        status(f"Extracted colors from {image}", args.quiet)
-    if options.mode == "auto":
-        status(f"Picked {generated.schemes[0].mode} mode", args.quiet)
+        status(f"Extracted colors from {image}", quiet)
+    # With a pinned background there was nothing to pick.
+    if options.mode == "auto" and overrides.background is None:
+        status(f"Picked {generated.schemes[0].mode} mode", quiet)
     return generated.schemes
 
 

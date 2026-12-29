@@ -10,7 +10,8 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 from colorice.cache import get_cache_key, load_cached, save_cache
-from colorice.config import Defaults
+from colorice.config import Defaults, Overrides
+from colorice.contrast import is_dark_background
 from colorice.extraction import Extraction, extract
 from colorice.moods import BaseMood, MoodRegistry
 from colorice.palette import assign_ansi_roles, snap_near_grays
@@ -73,6 +74,7 @@ def build_palette(
     min_contrast: float,
     light: bool,
     strength: float,
+    pinned: Mapping[int, str] | None = None,
 ) -> list[str]:
     """One mood's 16 hex colours from an image's Extraction."""
     return assign_ansi_roles(
@@ -81,6 +83,7 @@ def build_palette(
         min_contrast=min_contrast,
         light=light,
         strength=strength,
+        pinned=pinned,
     )
 
 
@@ -89,8 +92,19 @@ def auto_mode(mean_lightness: float) -> str:
     return "light" if mean_lightness >= _AUTO_LIGHT_LIGHTNESS else "dark"
 
 
-def generate(image: str, options: Options) -> Generated:
-    """Every requested mood's scheme for one image."""
+def _mode_on(background: str) -> str:
+    """The mode of a theme on this background: light when black stands out more."""
+    return "dark" if is_dark_background(background) else "light"
+
+
+def generate(
+    image: str, options: Options, overrides: Overrides | None = None
+) -> Generated:
+    """Every requested mood's scheme for one image, with the pinned colours in it.
+
+    A pinned background decides the mode, whatever the options ask for.
+    """
+    overrides = overrides or Overrides()
     # Checked first, so an unknown mood or a wallpaper path no scheme may hold
     # fails before any extraction or caching.
     moods = [MoodRegistry.get(name) for name in options.moods]
@@ -98,7 +112,9 @@ def generate(image: str, options: Options) -> Generated:
     check_wallpaper(wallpaper)
     extraction, cached = extract_colors(image, n_colors=options.n_colors)
     mode = options.mode
-    if mode == "auto":
+    if overrides.background is not None:
+        mode = _mode_on(overrides.background)
+    elif mode == "auto":
         mode = auto_mode(extraction.mean_lightness)
     schemes = [
         ColorScheme(
@@ -110,8 +126,10 @@ def generate(image: str, options: Options) -> Generated:
                 min_contrast=options.min_contrast,
                 light=mode == "light",
                 strength=options.strength,
+                pinned=overrides.colors,
             ),
             mode=mode,
+            cursor=overrides.cursor or "",
         )
         for mood in moods
     ]
