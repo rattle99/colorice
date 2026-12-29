@@ -7,14 +7,16 @@ import pytest
 
 from colorice.contrast import contrast_ratio
 from colorice.oklab import (
+    Lch,
     hex_to_oklab,
     oklab_chroma,
     oklab_from_lch,
     oklab_hue,
+    shortest_hue_shift,
     srgb_to_oklab,
 )
 from colorice.palette import assign_ansi_roles, snap_near_grays
-from colorice.slots import Lch, Slots, finish_slots, match_slots
+from colorice.slots import Slots, finish_slots, match_slots
 
 
 def _make_diverse_colors() -> list[np.ndarray]:
@@ -84,10 +86,6 @@ def test_near_grays_become_gray():
     np.testing.assert_array_equal(kept, tinted)
 
 
-def _hue_gap(a: float, b: float) -> float:
-    return abs((a - b + 180) % 360 - 180)
-
-
 def test_a_color_in_gamut_is_shared_and_cannot_be_written():
     color = Lch(0.6, 0.3, 25.0).in_gamut()
     with pytest.raises(ValueError):
@@ -101,7 +99,7 @@ def test_slots_take_the_colors_nearest_their_hues():
     palette = assign_ansi_roles([dark, blue, light, green, red], mean_lightness=0.5)
     for slot, given in ((1, red), (2, green), (4, blue)):
         hue = oklab_hue(hex_to_oklab(palette[slot]))
-        assert _hue_gap(hue, oklab_hue(given)) <= 5, slot
+        assert abs(shortest_hue_shift(hue, oklab_hue(given))) <= 5, slot
 
 
 def test_equal_hues_are_taken_in_the_order_given():
@@ -120,7 +118,7 @@ def test_copies_of_one_color_are_kept_apart(mean_lightness):
     slots = [hex_to_oklab(c) for c in palette[1:7]]
     assert np.linalg.norm(slots[0] - slots[1]) >= 0.10
     assert min(np.linalg.norm(a - b) for a, b in combinations(slots, 2)) >= 0.05
-    assert max(_hue_gap(oklab_hue(c), 250) for c in slots) <= 36
+    assert max(abs(shortest_hue_shift(oklab_hue(c), 250)) for c in slots) <= 36
 
 
 def test_copies_of_one_color_share_a_band_with_no_room():

@@ -1,8 +1,8 @@
 """CLI interface for colorice: parse the arguments, then run one mode.
 
 pipeline, palette, moods, display and templates.applicator load numpy, and
-pipeline and palette also Pillow and scikit-learn (scikit-image follows when
-the image's extraction is not in the cache). They are imported inside the
+pipeline also Pillow and scikit-learn (scikit-image follows when the
+image's extraction is not in the cache). They are imported inside the
 functions that need them, so --help, --version, --init and the checks on
 arguments, config and paths run without them. --list-moods does load numpy,
 which moods.py imports. The modules imported at the top are the standard

@@ -7,21 +7,19 @@ the background and keeps them apart.
 
 import math
 from collections.abc import Callable
-from functools import cache, lru_cache
+from functools import cache
 from itertools import combinations
 from typing import NamedTuple
 
 import numpy as np
 
-from colorice.contrast import enforce_in_gamut
-from colorice.moods import _shortest_hue_shift
+from colorice.contrast import contrast_limit, enforce_in_gamut
 from colorice.oklab import (
-    gamut_clamp,
+    Lch,
     hex_to_oklab,
     oklab_chroma,
-    oklab_from_lch,
-    oklab_hue,
     oklab_to_hex,
+    shortest_hue_shift,
 )
 
 # Oklab hue in degrees of each slot: red, green, yellow, blue, magenta, cyan.
@@ -31,7 +29,9 @@ _SLOTS = range(len(ANSI_HUES))
 
 # A color this close to the background or the text would be hard to tell from it.
 _TOO_CLOSE = 0.05
-# How far colorice.palette keeps each color it places from those before it.
+# How far colorice.palette keeps each color it places from those before it. It is
+# defined here, because colorless slots leave this much room for the color8 that
+# is placed after them, and palette imports this module.
 FREE_DISTANCE = 0.045
 # The slots of an image with no color at all are six grays, in the lightness order
 # that the six colors have by nature: blue, red, magenta, green, cyan, yellow.
@@ -66,32 +66,6 @@ _HUE_STEP, _MAX_HUE_TURN = 6.0, 36.0
 _MAX_TURNS, _MAX_PASSES = 30, 6
 # Values this close are equal, so that the last digits of a number decide nothing.
 _DIGITS = 6
-# How many colors inside the gamut are remembered. The search for one is slow, and when
-# the slots have little room the same few are asked for thousands of times.
-_REMEMBERED_COLORS = 1024
-
-
-class Lch(NamedTuple):
-    """Oklab lightness, chroma and hue in degrees; not always inside the sRGB gamut."""
-
-    lightness: float
-    chroma: float
-    hue: float
-
-    @classmethod
-    def of(cls, color: np.ndarray) -> "Lch":
-        return cls(float(color[0]), oklab_chroma(color), oklab_hue(color))
-
-    def in_gamut(self) -> np.ndarray:
-        return _clamped(*self)
-
-
-@lru_cache(maxsize=_REMEMBERED_COLORS)
-def _clamped(lightness: float, chroma: float, hue: float) -> np.ndarray:
-    color = gamut_clamp(oklab_from_lch(lightness, chroma, hue))
-    # Every caller gets this same array: a write would change it for all of them.
-    color.setflags(write=False)
-    return color
 
 
 class Slots(NamedTuple):
@@ -99,12 +73,6 @@ class Slots(NamedTuple):
 
     colors: list[Lch]
     colorless: bool = False
-
-
-def contrast_limit(color: Lch, background: np.ndarray, min_contrast: float) -> float:
-    """The lightness nearest the background's at which the color has the contrast."""
-    start = oklab_from_lch(float(background[0]), color.chroma, color.hue)
-    return float(enforce_in_gamut(start, background, min_contrast)[0])
 
 
 def match_slots(
@@ -127,7 +95,7 @@ def match_slots(
 
     choices = [Lch.of(c) for c in candidates]
     nearest_first = sorted(
-        (round(abs(_shortest_hue_shift(choice.hue, ansi_hue)), _DIGITS), slot, index)
+        (round(abs(shortest_hue_shift(choice.hue, ansi_hue)), _DIGITS), slot, index)
         for slot, ansi_hue in enumerate(ANSI_HUES)
         for index, choice in enumerate(choices)
     )
@@ -161,7 +129,7 @@ def turn_hues(slots: Slots, strength: float) -> Slots:
             strength * _QUIET_CHROMA
             if slots.colorless
             else max(slot.chroma, _MIN_CHROMA),
-            slot.hue + strength * _shortest_hue_shift(slot.hue, ansi_hue),
+            slot.hue + strength * shortest_hue_shift(slot.hue, ansi_hue),
         )
         for slot, ansi_hue in zip(slots.colors, ANSI_HUES, strict=True)
     ]
@@ -374,7 +342,7 @@ def _turn_closest_apart(
         combinations(_SLOTS, 2), key=lambda pair: -round(shortfall[pair], _DIGITS)
     )
     for i, j in closest_first:
-        shift = round(_shortest_hue_shift(slots[i].hue, slots[j].hue), _DIGITS)
+        shift = round(shortest_hue_shift(slots[i].hue, slots[j].hue), _DIGITS)
         step = _HUE_STEP if shift >= 0 else -_HUE_STEP
         wanted = {i: slots[i].hue - step, j: slots[j].hue + step}
         allowed = {

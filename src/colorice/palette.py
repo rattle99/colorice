@@ -9,8 +9,14 @@ from collections.abc import Collection, Mapping
 
 import numpy as np
 
-from colorice.contrast import contrast_ratio, enforce_contrast, enforce_in_gamut
+from colorice.contrast import (
+    contrast_limit,
+    contrast_ratio,
+    enforce_contrast,
+    enforce_in_gamut,
+)
 from colorice.oklab import (
+    Lch,
     gamut_clamp,
     hex_to_oklab,
     hex_to_rgb255,
@@ -19,14 +25,8 @@ from colorice.oklab import (
     oklab_hue,
     oklab_to_hex,
 )
-from colorice.slots import (
-    FREE_DISTANCE,
-    Lch,
-    contrast_limit,
-    finish_slots,
-    match_slots,
-    turn_hues,
-)
+from colorice.slots import FREE_DISTANCE, finish_slots, match_slots, turn_hues
+from colorice.templates.names import BACKGROUND_SLOT, TEXT_SLOT
 
 # A brighter image gets a lighter dark background: as the image's mean lightness
 # goes over the first range, the background's goes over the second in a straight
@@ -48,8 +48,8 @@ _CONTRAST_TOLERANCE = 0.1
 # less, there is no room to give the six different lightnesses, and they come out alike.
 _SLOT_CONTRAST_ROOM = 0.5
 
-# The slots of the background, the six colors, the text and the bright text.
-_BACKGROUND, _COLORS, _TEXT, _BRIGHT_TEXT = 0, range(1, 7), 7, 15
+# The slots of the six colors and of the bright text.
+_COLORS, _BRIGHT_TEXT = range(1, 7), 15
 
 # A lightness is free when it puts the color FREE_DISTANCE from every color placed
 # before it. The free one nearest the usual place is searched for in small steps.
@@ -265,7 +265,7 @@ def validate_palette(
 
     for i in range(len(labs)):
         for j in range(i + 1, len(labs)):
-            if (i, j) == (_TEXT, _BRIGHT_TEXT) and _TEXT in pinned:
+            if (i, j) == (TEXT_SLOT, _BRIGHT_TEXT) and TEXT_SLOT in pinned:
                 continue
             dist = float(np.linalg.norm(labs[i] - labs[j]))
             if dist < min_distance:
@@ -283,12 +283,12 @@ def background_warning(pinned: Mapping[int, str], *, min_contrast: float) -> str
     pinned are the colors the user chose, by slot. A text among them needs nothing
     from the background; one that colorice makes needs min_contrast.
     """
-    background = pinned.get(_BACKGROUND)
+    background = pinned.get(BACKGROUND_SLOT)
     if background is None:
         return None
     best = max(contrast_ratio(c, background) for c in ("#ffffff", "#000000"))
     needed = min(min_contrast, _AA_CONTRAST) + _SLOT_CONTRAST_ROOM
-    if _TEXT not in pinned:
+    if TEXT_SLOT not in pinned:
         needed = max(needed, min_contrast - _CONTRAST_TOLERANCE)
     if best >= needed:
         return None
@@ -308,9 +308,9 @@ def pin_warnings(
     background itself is the subject of background_warning.
     """
     warnings = []
-    for slot in sorted(set(pinned) - {_BACKGROUND}):
-        target = min_contrast if slot == _TEXT else min(min_contrast, _AA_CONTRAST)
-        contrast = contrast_ratio(hex_colors[slot], hex_colors[_BACKGROUND])
+    for slot in sorted(set(pinned) - {BACKGROUND_SLOT}):
+        target = min_contrast if slot == TEXT_SLOT else min(min_contrast, _AA_CONTRAST)
+        contrast = contrast_ratio(hex_colors[slot], hex_colors[BACKGROUND_SLOT])
         if contrast < target - _CONTRAST_TOLERANCE:
             warnings.append(
                 f"  Warning: {ANSI_SLOT_NAMES[slot]} is pinned to {hex_colors[slot]}: "
@@ -345,14 +345,14 @@ def assign_ansi_roles(
     Returns list of 16 hex strings (color0 through color15).
     """
     pinned = pinned or {}
-    if _BACKGROUND in pinned:
-        background = hex_to_oklab(pinned[_BACKGROUND])
+    if BACKGROUND_SLOT in pinned:
+        background = hex_to_oklab(pinned[BACKGROUND_SLOT])
     else:
         background = _pick_background(colors, light, mean_lightness=mean_lightness)
     slot_contrast = min(min_contrast, _AA_CONTRAST)
     text_source = (min if light else max)(colors, key=lambda c: float(c[0]))
-    if _TEXT in pinned:
-        first_text = pinned_text = hex_to_oklab(pinned[_TEXT])
+    if TEXT_SLOT in pinned:
+        first_text = pinned_text = hex_to_oklab(pinned[TEXT_SLOT])
     else:
         first_text = enforce_contrast(text_source, background, min_contrast)
         pinned_text = None

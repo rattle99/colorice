@@ -8,6 +8,7 @@ import unicodedata
 from dataclasses import dataclass
 
 from colorice.output import WriteResult, write_text
+from colorice.templates.names import BACKGROUND_SLOT, TEXT_SLOT
 
 # The modes a scheme can have.
 MODES = ("dark", "light")
@@ -24,29 +25,31 @@ _LINE_BREAKING_CATEGORIES = frozenset({"Cc", "Zl", "Zp"})
 class ColorScheme:
     """Complete color scheme output.
 
-    The background is color0 and the foreground color7; the cursor is color4
-    unless another color is given. A wallpaper path that holds a control
-    character or a line break is a ValueError.
+    The background is color0 and the foreground color7; the cursor is
+    given_cursor, or color4 when that is None. A wallpaper path that holds a
+    control character or a line break is a ValueError.
     """
 
     wallpaper: str
     mood: str
     colors: list[str]  # 16 hex colors, color0-color15
     mode: str = "dark"  # one of MODES
-    cursor: str = ""  # a hex color; empty takes color4
+    given_cursor: str | None = None  # a hex color, or None for color4
 
     def __post_init__(self) -> None:
         check_wallpaper(self.wallpaper)
-        if not self.cursor:
-            self.cursor = self.colors[4]
 
     @property
     def background(self) -> str:
-        return self.colors[0]
+        return self.colors[BACKGROUND_SLOT]
 
     @property
     def foreground(self) -> str:
-        return self.colors[7]
+        return self.colors[TEXT_SLOT]
+
+    @property
+    def cursor(self) -> str:
+        return self.colors[4] if self.given_cursor is None else self.given_cursor
 
     @property
     def special(self) -> dict[str, str]:
@@ -95,13 +98,15 @@ class ColorScheme:
             mood = data.get("mood")
             mode = data.get("mode")
             colors = _sixteen_colors(data.get("colors"), path)
+            cursor = _special_cursor(data.get("special"))
             try:
                 return cls(
                     wallpaper=wallpaper if isinstance(wallpaper, str) else "",
                     mood=mood if isinstance(mood, str) else "unknown",
                     colors=colors,
                     mode=mode if mode in MODES else _mode_of(colors),
-                    cursor=_special_cursor(data.get("special")),
+                    # write() stores color4 when no cursor was given.
+                    given_cursor=None if cursor == colors[4] else cursor,
                 )
             except ValueError as e:
                 raise ValueError(f"{path}: {e}") from e
@@ -122,15 +127,16 @@ def is_hex_color(value: object) -> bool:
     return isinstance(value, str) and _HEX_COLOR_RE.fullmatch(value) is not None
 
 
-def _special_cursor(special: object) -> str:
-    """The cursor color of a scheme's special object, or "" when it has none."""
+def _special_cursor(special: object) -> str | None:
+    """The cursor color of a scheme's special object, or None when it has none."""
     cursor = special.get("cursor") if isinstance(special, dict) else None
-    return cursor if is_hex_color(cursor) else ""
+    return cursor if is_hex_color(cursor) else None
 
 
 def _mode_of(colors: list[str]) -> str:
     """The mode the colors show: light when color0 is lighter than color7."""
-    return "light" if _luma(colors[0]) > _luma(colors[7]) else "dark"
+    background, text = colors[BACKGROUND_SLOT], colors[TEXT_SLOT]
+    return "light" if _luma(background) > _luma(text) else "dark"
 
 
 def _luma(hex_color: str) -> float:

@@ -13,7 +13,13 @@ from colorice import pipeline
 from colorice.config import Defaults
 from colorice.contrast import relative_luminance
 from colorice.paths import cache_dir
-from colorice.pipeline import Options, extract_colors, generate, resolve_options
+from colorice.pipeline import (
+    Options,
+    auto_mode,
+    extract_colors,
+    generate,
+    resolve_options,
+)
 
 _CONFIGURED = Defaults(moods=("cool",), min_contrast=4.5)
 
@@ -67,18 +73,12 @@ def test_bad_image_is_a_value_error(image, tmp_path, name, exists):
     assert not os.path.exists(cache_dir())
 
 
-@pytest.mark.parametrize(
-    ("name", "mode"),
-    [
-        ("dark", "dark"),
-        ("single_hue", "dark"),
-        ("gray", "dark"),
-        ("gradient", "dark"),
-        ("blocks", "dark"),
-        ("sky", "light"),
-        ("pastel", "light"),
-    ],
-)
+@pytest.mark.parametrize(("mean_lightness", "mode"), [(0.699, "dark"), (0.70, "light")])
+def test_auto_mode_is_light_from_its_limit(mean_lightness, mode):
+    assert auto_mode(mean_lightness) == mode
+
+
+@pytest.mark.parametrize(("name", "mode"), [("blocks", "dark"), ("sky", "light")])
 def test_auto_mode_follows_the_image(image_paths, extractions, monkeypatch, name, mode):
     monkeypatch.setattr(
         pipeline, "extract_colors", lambda image, n_colors: (extractions[name], True)

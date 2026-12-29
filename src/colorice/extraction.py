@@ -24,7 +24,9 @@ EXTRACTION_VERSION = 1
 _MAX_REGION_SPREAD = 0.05
 
 
-@dataclass(frozen=True)
+# eq=False: comparing the arrays of two with == would raise, so two are equal only
+# when they are the same object.
+@dataclass(frozen=True, eq=False)
 class Extraction:
     """An image's colors, and what later steps need to know about the image."""
 

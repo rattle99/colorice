@@ -109,6 +109,14 @@ def test_pywal_file_keeps_only_its_cursor_of_the_special_colors(
 
 
 @pytest.mark.parametrize(
+    ("given", "cursor"), [(None, "#000000"), ("#ffcc00", "#ffcc00")]
+)
+def test_cursor_follows_the_colors_unless_given(sample_scheme, given, cursor):
+    scheme = dataclasses.replace(sample_scheme, given_cursor=given)
+    assert dataclasses.replace(scheme, colors=["#000000"] * 16).cursor == cursor
+
+
+@pytest.mark.parametrize(
     "stored", [{}, {"mode": "auto"}, {"mode": ["light"]}], ids=["none", "auto", "list"]
 )
 @pytest.mark.parametrize(

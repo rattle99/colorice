@@ -11,12 +11,17 @@ from golden_helpers import IMAGES, MIN_CONTRAST, MODES, N_COLORS, STRENGTHS
 from colorice.contrast import contrast_ratio
 from colorice.extraction import Extraction, _extract_array
 from colorice.moods import MoodRegistry
-from colorice.oklab import hex_to_oklab, hex_to_rgb255, oklab_chroma, oklab_hue
+from colorice.oklab import (
+    hex_to_oklab,
+    hex_to_rgb255,
+    oklab_chroma,
+    oklab_hue,
+    shortest_hue_shift,
+)
 from colorice.palette import snap_near_grays, validate_palette
 from colorice.pipeline import build_palette
+from colorice.slots import ANSI_HUES
 
-# Red, green, yellow, blue, magenta and cyan in Oklab degrees: color1 to color6.
-ANSI_HUES = (25, 145, 85, 265, 315, 200)
 VARIANTS = list(product(MoodRegistry.list_names(), MODES, STRENGTHS))
 
 
@@ -41,10 +46,6 @@ def _is_neutral(palette: list[str]) -> bool:
     return _all_gray([palette[slot] for slot in (0, 7, 8, 15)])
 
 
-def _hue_gap(a: float, b: float) -> float:
-    return abs((a - b + 180) % 360 - 180)
-
-
 def _hues(colors: Iterable[np.ndarray]) -> list[float]:
     """The hue of every colour that has one."""
     return [oklab_hue(c) for c in colors if oklab_chroma(c) > 0]
@@ -53,7 +54,9 @@ def _hues(colors: Iterable[np.ndarray]) -> list[float]:
 def _ansi_gaps(palette: list[str]) -> list[float]:
     """Degrees between the hue of each of the six slots and its ANSI hue."""
     slots = _hues(hex_to_oklab(c) for c in palette[1:7])
-    return [_hue_gap(a, b) for a, b in zip(slots, ANSI_HUES, strict=True)]
+    return [
+        abs(shortest_hue_shift(a, b)) for a, b in zip(slots, ANSI_HUES, strict=True)
+    ]
 
 
 @pytest.fixture(scope="module")
@@ -152,7 +155,9 @@ def test_slot_hues(extractions, palettes, variant):
         if STRENGTHS[strength] == 1:
             assert max(_ansi_gaps(palettes[(image, *variant)])) <= 5, image
         elif STRENGTHS[strength] == 0:
-            off = [min(_hue_gap(hue, w) for w in wallpaper) for hue in slots]
+            off = [
+                min(abs(shortest_hue_shift(hue, w)) for w in wallpaper) for hue in slots
+            ]
             assert max(off) <= 36, image
 
 
@@ -180,7 +185,8 @@ def test_gray_image_gets_a_gray_palette_until_strength_adds_color(palettes, mood
         assert _is_neutral(palette), palette
         hues = _hues(hex_to_oklab(c) for c in palette[1:7])
         assert len(hues) == 6, palette
-        assert min(_hue_gap(a, b) for a, b in combinations(hues, 2)) >= 25, palette
+        gaps = [abs(shortest_hue_shift(a, b)) for a, b in combinations(hues, 2)]
+        assert min(gaps) >= 25, palette
         assert not validate_palette(palette), palette
 
 

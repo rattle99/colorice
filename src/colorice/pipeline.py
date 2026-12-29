@@ -129,7 +129,7 @@ def generate(
                 pinned=overrides.colors,
             ),
             mode=mode,
-            cursor=overrides.cursor or "",
+            given_cursor=overrides.cursor,
         )
         for mood in moods
     ]

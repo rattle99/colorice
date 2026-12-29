@@ -3,6 +3,7 @@
 import numpy as np
 
 from colorice.oklab import (
+    Lch,
     gamut_clamp,
     hex_to_srgb,
     oklab_chroma,
@@ -113,3 +114,9 @@ def enforce_in_gamut(
         if contrast_ratio(oklab_to_hex(fg_lab), oklab_to_hex(bg_lab)) >= min_ratio:
             break
     return fg_lab
+
+
+def contrast_limit(color: Lch, background: np.ndarray, min_contrast: float) -> float:
+    """The lightness nearest the background's at which the color has the contrast."""
+    start = oklab_from_lch(float(background[0]), color.chroma, color.hue)
+    return float(enforce_in_gamut(start, background, min_contrast)[0])

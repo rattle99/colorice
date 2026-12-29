@@ -11,7 +11,12 @@ from typing import Any
 
 from colorice.paths import default_config_path, default_template_dir
 from colorice.scheme import MODES, is_hex_color
-from colorice.templates.names import COLOR_NAMES, RESERVED_NAMES
+from colorice.templates.names import (
+    BACKGROUND_SLOT,
+    COLOR_NAMES,
+    RESERVED_NAMES,
+    TEXT_SLOT,
+)
 
 # The modes a run can ask for; with auto the image decides.
 MODE_CHOICES = (*MODES, "auto")
@@ -38,7 +43,7 @@ class Defaults:
     strength: float | None = None
 
 
-@dataclass(frozen=True)
+@dataclass
 class Overrides:
     """The [overrides] table: colors pinned to one value for every image.
 
@@ -50,7 +55,7 @@ class Overrides:
 
     @property
     def background(self) -> str | None:
-        return self.colors.get(0)
+        return self.colors.get(BACKGROUND_SLOT)
 
 
 def _mood_names(value: object) -> tuple[str, ...] | None:
@@ -104,7 +109,10 @@ _OVERRIDE_KEYS: _Keys = {
 }
 _OVERRIDES_HINT = " (valid keys: background, foreground, cursor, color0 to color15)"
 # The [overrides] keys that are another name for a slot.
-_SLOT_OF = {"background": "color0", "foreground": "color7"}
+_SLOT_OF = {
+    "background": f"color{BACKGROUND_SLOT}",
+    "foreground": f"color{TEXT_SLOT}",
+}
 
 
 @dataclass
