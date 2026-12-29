@@ -29,7 +29,7 @@ class Options:
     n_colors: int = 8
     min_contrast: float = 7.0
     mode: str = "dark"  # or "light" or "auto"
-    semantic: bool = False
+    strength: float = 0.0  # up to 1.0, see palette.assign_ansi_roles
 
 
 def resolve_options(given: Mapping[str, Any], defaults: Defaults) -> Options:
@@ -72,7 +72,7 @@ def build_palette(
     *,
     min_contrast: float,
     light: bool,
-    semantic: bool,
+    strength: float,
 ) -> list[str]:
     """One mood's 16 hex colours from an image's Extraction."""
     return assign_ansi_roles(
@@ -80,7 +80,7 @@ def build_palette(
         mean_lightness=extraction.mean_lightness,
         min_contrast=min_contrast,
         light=light,
-        strength=1.0 if semantic else 0.0,
+        strength=strength,
     )
 
 
@@ -109,7 +109,7 @@ def generate(image: str, options: Options) -> Generated:
                 mood,
                 min_contrast=options.min_contrast,
                 light=mode == "light",
-                semantic=options.semantic,
+                strength=options.strength,
             ),
             mode=mode,
         )

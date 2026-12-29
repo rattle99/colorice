@@ -6,7 +6,7 @@ from itertools import combinations, product
 
 import numpy as np
 import pytest
-from golden_helpers import ASSIGNMENTS, IMAGES, MIN_CONTRAST, MODES, N_COLORS
+from golden_helpers import IMAGES, MIN_CONTRAST, MODES, N_COLORS, STRENGTHS
 
 from colorice.contrast import contrast_ratio
 from colorice.extraction import Extraction, _extract_array
@@ -17,18 +17,16 @@ from colorice.pipeline import build_palette
 
 # Red, green, yellow, blue, magenta and cyan in Oklab degrees: color1 to color6.
 ANSI_HUES = (25, 145, 85, 265, 315, 200)
-VARIANTS = list(product(MoodRegistry.list_names(), MODES, ASSIGNMENTS))
+VARIANTS = list(product(MoodRegistry.list_names(), MODES, STRENGTHS))
 
 
-def _palette(
-    extraction: Extraction, mood: str, mode: str, assignment: str
-) -> list[str]:
+def _palette(extraction: Extraction, mood: str, mode: str, strength: str) -> list[str]:
     return build_palette(
         extraction,
         MoodRegistry.get(mood),
         min_contrast=MIN_CONTRAST,
         light=MODES[mode],
-        semantic=ASSIGNMENTS[assignment],
+        strength=STRENGTHS[strength],
     )
 
 
@@ -46,9 +44,15 @@ def _hues(colors: Iterable[np.ndarray]) -> list[float]:
     return [oklab_hue(c) for c in colors if oklab_chroma(c) > 0]
 
 
+def _ansi_gaps(palette: list[str]) -> list[float]:
+    """Degrees between the hue of each of the six slots and its ANSI hue."""
+    slots = _hues(hex_to_oklab(c) for c in palette[1:7])
+    return [_hue_gap(a, b) for a, b in zip(slots, ANSI_HUES, strict=True)]
+
+
 @pytest.fixture(scope="module")
 def palettes(extractions) -> dict[tuple[str, str, str, str], list[str]]:
-    """The palette of every generated image, mood, mode and assignment."""
+    """The palette of every generated image, mood, mode and strength."""
     return {
         (image, *variant): _palette(extraction, *variant)
         for image, extraction in extractions.items()
@@ -57,12 +61,12 @@ def palettes(extractions) -> dict[tuple[str, str, str, str], list[str]]:
 
 
 @pytest.mark.parametrize(
-    ("mood", "assignment"), list(product(MoodRegistry.list_names(), ASSIGNMENTS))
+    ("mood", "strength"), list(product(MoodRegistry.list_names(), STRENGTHS))
 )
-def test_dark_backgrounds(extractions, palettes, mood, assignment):
+def test_dark_backgrounds(extractions, palettes, mood, strength):
     previous = 0.0
     for image in sorted(extractions, key=lambda i: extractions[i].mean_lightness):
-        background = hex_to_oklab(palettes[image, mood, "dark", assignment][0])
+        background = hex_to_oklab(palettes[image, mood, "dark", strength][0])
         lightness = background[0]
         assert 0.145 <= lightness <= 0.285, image
         assert oklab_chroma(background) <= 0.035, image
@@ -105,17 +109,30 @@ def test_no_similar_colors(palettes, image):
 
 @pytest.mark.parametrize("variant", VARIANTS, ids=" ".join)
 def test_slot_hues(extractions, palettes, variant):
-    mood, _, assignment = variant
+    mood, _, strength = variant
     for image, extraction in extractions.items():
         slots = _hues(hex_to_oklab(c) for c in palettes[(image, *variant)][1:7])
         assert len(slots) == 6, image
         given = MoodRegistry.get(mood).transform(snap_near_grays(extraction.colors))
-        if ASSIGNMENTS[assignment]:
-            off = [_hue_gap(a, b) for a, b in zip(slots, ANSI_HUES, strict=True)]
-            assert max(off) <= 5, image
-        elif wallpaper := _hues(given):
+        if STRENGTHS[strength] == 1:
+            assert max(_ansi_gaps(palettes[(image, *variant)])) <= 5, image
+        elif STRENGTHS[strength] == 0 and (wallpaper := _hues(given)):
             off = [min(_hue_gap(hue, w) for w in wallpaper) for hue in slots]
             assert max(off) <= 36, image
+
+
+@pytest.mark.parametrize(
+    ("mood", "mode"), list(product(MoodRegistry.list_names(), MODES))
+)
+def test_more_strength_is_never_further_from_the_ansi_hues(
+    extractions, palettes, mood, mode
+):
+    for image, extraction in extractions.items():
+        if not _hues(snap_near_grays(extraction.colors)):
+            continue
+        off = [np.mean(_ansi_gaps(palettes[image, mood, mode, s])) for s in STRENGTHS]
+        # 2 degrees for the rounding to 8-bit colours.
+        assert off[2] - 2 <= off[1] <= off[0] + 2, (image, off)
 
 
 @pytest.mark.parametrize("variant", VARIANTS, ids=" ".join)

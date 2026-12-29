@@ -138,6 +138,10 @@ def extract_image(path: Path) -> Extraction:
     return extract(str(path), n_colors=N_COLORS)
 
 
-# Modes and slot assignments by name, as build_palette's light and semantic flags.
+# Modes and strengths by name, as build_palette's light and strength arguments.
 MODES: dict[str, bool] = {"dark": False, "light": True}
-ASSIGNMENTS: dict[str, bool] = {"aesthetic": False, "semantic": True}
+STRENGTHS: dict[str, float] = {
+    "strength 0": 0.0,
+    "strength 0.5": 0.5,
+    "strength 1": 1.0,
+}

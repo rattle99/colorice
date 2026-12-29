@@ -17,6 +17,7 @@
 # moods = ["vibrant", "muted"]   # the palettes offered, in order (-m)
 # min_contrast = 4.5             # the contrast target (--min-contrast)
 # mode = "auto"                  # the theme: dark, light or auto (--mode)
+# strength = 0.5                 # the hues: the wallpaper's at 0, ANSI at 1 (--strength)
 
 # [variables] holds your own text, written {name} in any template or hook.
 # [variables]

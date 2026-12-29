@@ -1,7 +1,7 @@
 """Golden palette snapshots on generated images.
 
 The snapshot holds each image's Extraction, with rounded numbers, and the 16
-colours built from it for every mood, mode and slot assignment. Rewrite it with:
+colours built from it for every mood, mode and strength. Rewrite it with:
 pytest --update-golden
 """
 
@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from golden_helpers import ASSIGNMENTS, IMAGES, MIN_CONTRAST, MODES
+from golden_helpers import IMAGES, MIN_CONTRAST, MODES, STRENGTHS
 
 from colorice.extraction import Extraction, _load_image
 from colorice.moods import MoodRegistry
@@ -73,7 +73,7 @@ def _stored(extraction: Extraction) -> dict:
     }
 
 
-def _palette(stored: dict, mood: str, mode: str, assignment: str) -> list[str]:
+def _palette(stored: dict, mood: str, mode: str, strength: str) -> list[str]:
     """The palette built from an extraction in the form of _stored."""
     colors = [np.array(c) for c in stored["colors"]]
     return build_palette(
@@ -81,7 +81,7 @@ def _palette(stored: dict, mood: str, mode: str, assignment: str) -> list[str]:
         MoodRegistry.get(mood),
         min_contrast=MIN_CONTRAST,
         light=MODES[mode],
-        semantic=ASSIGNMENTS[assignment],
+        strength=STRENGTHS[strength],
     )
 
 
@@ -90,7 +90,7 @@ def _build_snapshot(extractions: dict[str, Extraction]) -> dict[str, dict]:
     extracted, palettes = {}, {}
     for image, extraction in extractions.items():
         extracted[image] = stored = _stored(extraction)
-        for variant in product(MOODS, MODES, ASSIGNMENTS):
+        for variant in product(MOODS, MODES, STRENGTHS):
             palettes[_key(image, *variant)] = _palette(stored, *variant)
     return {"extracted": extracted, "palettes": palettes}
 
@@ -130,20 +130,19 @@ def golden(request: pytest.FixtureRequest, extractions: dict[str, Extraction]) -
 
 
 @pytest.mark.parametrize(
-    ("image", "mood", "mode", "assignment"),
-    list(product(IMAGES, MOODS, MODES, ASSIGNMENTS)),
+    ("image", "mood", "mode", "strength"),
+    list(product(IMAGES, MOODS, MODES, STRENGTHS)),
 )
-def test_palette_matches_snapshot(golden, image, mood, mode, assignment):
-    stored = golden["palettes"][_key(image, mood, mode, assignment)]
-    got = _palette(golden["extracted"][image], mood, mode, assignment)
+def test_palette_matches_snapshot(golden, image, mood, mode, strength):
+    stored = golden["palettes"][_key(image, mood, mode, strength)]
+    got = _palette(golden["extracted"][image], mood, mode, strength)
     off = [
         f"slot {slot}: stored {s}, got {g}"
         for slot, (s, g) in enumerate(zip(stored, got, strict=True))
         if _channel_step(s, g) > MAX_CHANNEL_STEP
     ]
     assert not off, (
-        f"image {image}, mood {mood}, mode {mode}, assignment {assignment}: "
-        + "; ".join(off)
+        f"image {image}, mood {mood}, mode {mode}, {strength}: " + "; ".join(off)
     )
 
 

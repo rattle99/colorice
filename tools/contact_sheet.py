@@ -1,9 +1,9 @@
 """Write an HTML contact sheet of colorice palettes, to judge them by eye.
 
 For the generated test images, then every image directly inside each FOLDER,
-the sheet shows a thumbnail, the extracted colours, and for every slot
-assignment each mood's 16 colours in dark and light mode with their contrast
-against color0.
+the sheet shows a thumbnail, the extracted colours, and for every strength of
+the slot assignment each mood's 16 colours in dark and light mode with their
+contrast against color0.
 
     .venv/bin/python tools/contact_sheet.py ~/wallpapers
 
@@ -40,9 +40,9 @@ REPO = Path(__file__).resolve().parent.parent
 # tests, shared rather than copied.
 sys.path.insert(0, str(REPO / "tests"))
 from golden_helpers import (
-    ASSIGNMENTS,
     MIN_CONTRAST,
     MODES,
+    STRENGTHS,
     extract_image,
     write_images,
 )
@@ -173,11 +173,11 @@ def build_entry(name: str, path: Path) -> Entry:
                     MoodRegistry.get(mood),
                     min_contrast=MIN_CONTRAST,
                     light=light,
-                    semantic=semantic,
+                    strength=strength,
                 )
             ),
         )
-        for kind, semantic in ASSIGNMENTS.items()
+        for kind, strength in STRENGTHS.items()
         for mood in MoodRegistry.list_names()
         for mode, light in MODES.items()
     ]
@@ -345,7 +345,7 @@ def _write(path: Path, text: str) -> None:
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Write an HTML contact sheet of palettes for the generated "
-        "test images and the images in each FOLDER, with every slot assignment."
+        "test images and the images in each FOLDER, at every strength."
     )
     parser.add_argument(
         "folders",

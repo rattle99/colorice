@@ -14,6 +14,8 @@ from colorice.templates.names import RESERVED_NAMES
 
 # The modes a run can ask for; with auto the image decides.
 MODE_CHOICES = (*MODES, "auto")
+# The strengths a run can ask for, in words; read_strength checks one.
+STRENGTH_RANGE = "a number from 0 to 1"
 
 # $NAME or ${NAME}; a $ before anything else is not a variable.
 _VARIABLE_RE = re.compile(r"\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})", re.ASCII)
@@ -32,6 +34,7 @@ class Defaults:
     moods: tuple[str, ...] | None = None
     min_contrast: float | None = None
     mode: str | None = None
+    strength: float | None = None
 
 
 def _mood_names(value: object) -> tuple[str, ...] | None:
@@ -57,12 +60,19 @@ def _mode(value: object) -> str | None:
     return value if value in MODE_CHOICES else None
 
 
+def read_strength(value: object) -> float | None:
+    """value as a float when it is in STRENGTH_RANGE."""
+    number = _number(value)
+    return number if number is not None and 0 <= number <= 1 else None
+
+
 # Each [defaults] key: what its value must be, and the reader that returns the
 # value, or None when it is anything else.
 _DEFAULT_KEYS: dict[str, tuple[str, Callable[[object], object]]] = {
     "moods": ("a non-empty list of mood names", _mood_names),
     "min_contrast": ("a number", _number),
     "mode": (f"one of {', '.join(MODE_CHOICES)}", _mode),
+    "strength": (STRENGTH_RANGE, read_strength),
 }
 _VALID_DEFAULT_KEYS = f"valid keys: {', '.join(_DEFAULT_KEYS)}"
 

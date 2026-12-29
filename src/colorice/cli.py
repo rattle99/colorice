@@ -16,9 +16,11 @@ import sys
 from colorice import __version__
 from colorice.config import (
     MODE_CHOICES,
+    STRENGTH_RANGE,
     ColoriceConfig,
     load_config,
     load_starter_config,
+    read_strength,
 )
 from colorice.init_templates import install_default_config, install_default_templates
 from colorice.messages import fail, kept_backup, status, warn
@@ -75,6 +77,17 @@ def _add_scheme_arguments(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _strength(text: str) -> float:
+    """The --strength value; anything outside STRENGTH_RANGE is a usage error."""
+    try:
+        strength = read_strength(float(text))
+    except ValueError:
+        strength = None
+    if strength is None:
+        raise argparse.ArgumentTypeError(f"must be {STRENGTH_RANGE}, not {text!r}")
+    return strength
+
+
 def _add_settings(parser: argparse.ArgumentParser) -> None:
     """The run settings that take a value."""
     # Run settings default to None, "not given": config.toml [defaults] and then
@@ -104,15 +117,18 @@ def _add_settings(parser: argparse.ArgumentParser) -> None:
         "dark for any other (default: dark, or mode under [defaults] in "
         "config.toml)",
     )
+    parser.add_argument(
+        "--strength",
+        metavar="N",
+        type=_strength,
+        help="How far color1-6 go toward their ANSI hues, from 0, where each keeps "
+        "the hue of its wallpaper color, to 1, where red is red and green is green "
+        "(default: 0, or strength under [defaults] in config.toml)",
+    )
 
 
 def _add_switches(parser: argparse.ArgumentParser) -> None:
     """The switches that shape the run and its output."""
-    parser.add_argument(
-        "--semantic",
-        action="store_true",
-        help="Semantic mode — enforce ANSI color name conventions (red looks red, etc.)",
-    )
     parser.add_argument(
         "--no-preview", action="store_true", help="Skip preview, output first palette"
     )
@@ -124,9 +140,10 @@ def _add_switches(parser: argparse.ArgumentParser) -> None:
         "first palette without asking",
     )
     # Still accepted, so an older command that has one keeps working. --light
-    # means --mode light; --segment does nothing, as every run uses the image's
-    # regions.
+    # means --mode light and --semantic --strength 1; --segment does nothing, as
+    # every run uses the image's regions.
     parser.add_argument("--light", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--semantic", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--segment", action="store_true", help=argparse.SUPPRESS)
 
 
@@ -345,18 +362,21 @@ def _generate(
 def _given_options(args: argparse.Namespace) -> dict[str, object]:
     """The run settings from the command line, by pipeline.Options field name.
 
-    A value flag that was not given is left out; semantic, a switch, is always
-    included, since [defaults] does not have it. --mode wins over --light.
+    One that was not given is left out. --mode wins over --light, and --strength
+    over --semantic.
     """
     moods = (
         None if args.moods is None else tuple(m.strip() for m in args.moods.split(","))
     )
+    strength = args.strength
+    if strength is None and args.semantic:
+        strength = 1.0
     settings = {
         "moods": moods,
         "n_colors": args.colors,
         "min_contrast": args.min_contrast,
         "mode": args.mode or ("light" if args.light else None),
-        "semantic": args.semantic,
+        "strength": strength,
     }
     return {name: value for name, value in settings.items() if value is not None}
 

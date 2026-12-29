@@ -89,6 +89,7 @@ mid = "swww img {wallpaper}"
 moods = ["warm", "cool"]
 min_contrast = 4.5
 mode = "auto"
+strength = 1
 
 [variables]
 font = "Monospace 10"
@@ -106,7 +107,7 @@ font = "Monospace 10"
         ("mid", "swww img {wallpaper}"),
     ]
     assert config.defaults == Defaults(
-        moods=("warm", "cool"), min_contrast=4.5, mode="auto"
+        moods=("warm", "cool"), min_contrast=4.5, mode="auto", strength=1.0
     )
     assert config.variables == {"font": "Monospace 10"}
 
@@ -121,6 +122,8 @@ font = "Monospace 10"
         ('min_contrast = "7"', "'min_contrast'"),
         ("min_contrast = true", "'min_contrast'"),
         ('mode = "dim"', "'mode'.*dark, light, auto"),
+        ("strength = 1.5", "'strength'.*from 0 to 1"),
+        ('strength = "1"', "'strength'.*from 0 to 1"),
     ],
     ids=[
         "unknown key",
@@ -130,6 +133,8 @@ font = "Monospace 10"
         "min_contrast string",
         "min_contrast boolean",
         "unknown mode",
+        "strength over 1",
+        "strength string",
     ],
 )
 def test_bad_defaults_raise(tmp_path, line, named):

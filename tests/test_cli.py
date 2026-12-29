@@ -92,7 +92,9 @@ def test_segment_is_accepted_and_does_nothing(image, capsys):
     assert "--segment" not in help_text
     assert "--colors" not in help_text
     assert "--light" not in help_text
+    assert "--semantic" not in help_text
     assert "--mode" in help_text
+    assert "--strength" in help_text
 
 
 def test_light_means_mode_light(image, capsys):
@@ -101,6 +103,17 @@ def test_light_means_mode_light(image, capsys):
     main([str(image), "-q", "-o", "-", "--mode", "light"])
     assert capsys.readouterr().out == light
     assert json.loads(light)["mode"] == "light"
+
+
+def test_strength_wins_over_semantic_which_means_1(image, capsys):
+    def colors(*flags: str) -> list[str]:
+        main([str(image), "-q", "-o", "-", *flags])
+        return [*json.loads(capsys.readouterr().out)["colors"].values()]
+
+    plain, full = colors(), colors("--strength", "1")
+    assert colors("--strength", "0.5")[1:7] not in (plain[1:7], full[1:7])
+    assert colors("--semantic") == full
+    assert colors("--semantic", "--strength", "0") == plain
 
 
 def test_auto_saves_and_reports_the_picked_mode(image, capsys):
@@ -216,8 +229,19 @@ def test_bad_scheme_file_exits_cleanly(sample_scheme, tmp_path, capsys, option, 
         ["--colors", "2"],
         ["--colors", "17"],
         ["--mode", "dim"],
+        ["--strength", "1.5"],
+        ["--strength", "-0.1"],
+        ["--strength", "x"],
     ],
-    ids=["image and scheme file", "2 colors", "17 colors", "unknown mode"],
+    ids=[
+        "image and scheme file",
+        "2 colors",
+        "17 colors",
+        "unknown mode",
+        "strength over 1",
+        "strength under 0",
+        "strength not a number",
+    ],
 )
 def test_usage_error_exits_with_2(image, flags):
     with pytest.raises(SystemExit) as exit_info:
@@ -274,20 +298,30 @@ def test_tilde_in_output_is_the_home_folder(image, tmp_path, monkeypatch, capsys
 
 
 @pytest.mark.parametrize(
-    ("flags", "mood", "mode"),
+    ("flags", "mood", "mode", "strength"),
     [
-        ([], "cool", "light"),
-        (["-m", "warm,vibrant"], "warm", "light"),
-        (["--mode", "dark", "--light"], "cool", "dark"),
+        ([], "cool", "light", "0.5"),
+        (["-m", "warm,vibrant"], "warm", "light", "0.5"),
+        (["--mode", "dark", "--light"], "cool", "dark", "0.5"),
+        (["--strength", "0"], "cool", "light", "0"),
     ],
-    ids=["config", "moods flag", "mode flag, which wins over --light"],
+    ids=[
+        "config",
+        "moods flag",
+        "mode flag, which wins over --light",
+        "strength flag",
+    ],
 )
-def test_defaults_unless_flag_given(image, tmp_path, flags, mood, mode):
-    _write_config('[defaults]\nmoods = ["cool", "muted"]\nmode = "light"\n')
-    output = tmp_path / "colors.json"
-    main([str(image), "-q", "-o", str(output), *flags])
-    scheme = json.loads(output.read_text(encoding="utf-8"))
-    assert (scheme["mood"], scheme["mode"]) == (mood, mode)
+def test_defaults_unless_flag_given(image, capsys, flags, mood, mode, strength):
+    """A run with [defaults] gives the scheme of a run with every setting as a flag."""
+    run = [str(image), "-q", "-o", "-"]
+    main([*run, "-m", mood, "--mode", mode, "--strength", strength])
+    expected = capsys.readouterr().out
+    _write_config(
+        '[defaults]\nmoods = ["cool", "muted"]\nmode = "light"\nstrength = 0.5\n'
+    )
+    main([*run, *flags])
+    assert capsys.readouterr().out == expected
 
 
 @pytest.mark.parametrize(
