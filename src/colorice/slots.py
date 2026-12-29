@@ -15,7 +15,14 @@ import numpy as np
 
 from colorice.contrast import enforce_in_gamut
 from colorice.moods import _shortest_hue_shift
-from colorice.oklab import gamut_clamp, oklab_chroma, oklab_from_lch, oklab_hue
+from colorice.oklab import (
+    gamut_clamp,
+    hex_to_oklab,
+    oklab_chroma,
+    oklab_from_lch,
+    oklab_hue,
+    oklab_to_hex,
+)
 
 # Oklab hue in degrees of each slot: red, green, yellow, blue, magenta, cyan.
 ANSI_HUES = (25.0, 145.0, 85.0, 265.0, 315.0, 200.0)
@@ -39,12 +46,15 @@ _MIN_CHROMA = 0.05
 # The far end of the slots' lightness band, by light theme or not. The end near
 # the background is each slot's own contrast limit.
 _BAND_END = {False: 0.87, True: 0.20}
-# The Oklab distance to keep between two slots, and between red and green. The
-# margin covers the rounding to 8-bit colors.
+# The Oklab distance to keep between two slots, and between red and green.
+_DISTANCE_TO_KEEP = np.full((len(ANSI_HUES), len(ANSI_HUES)), 0.05)
+_DISTANCE_TO_KEEP[_RED, _GREEN] = _DISTANCE_TO_KEEP[_GREEN, _RED] = 0.10
+np.fill_diagonal(_DISTANCE_TO_KEEP, 0.0)
+# The margin covers the rounding to 8-bit colors. One step of a channel moves a very
+# dark color the furthest, so there the rounding can take more than the usual margin.
+# The larger ones are then tried in turn.
 _MARGIN = 0.006
-_NEEDED = np.full((len(ANSI_HUES), len(ANSI_HUES)), 0.05 + _MARGIN)
-_NEEDED[_RED, _GREEN] = _NEEDED[_GREEN, _RED] = 0.10 + _MARGIN
-np.fill_diagonal(_NEEDED, 0.0)
+_LARGER_MARGINS = (0.009, 0.012, 0.015)
 # When the lightness band has no room for the gaps, every two slots get at least this
 # one before all of them are made smaller.
 _LEAST_GAP = 0.02
@@ -158,9 +168,12 @@ def finish_slots(
 
     Colorless slots keep their hues and their order at every strength, so that
     their colors fade in smoothly.
+
+    The distances hold for the 8-bit colors. When no margin gives them, as with six
+    grays, the colors are those of the usual margin.
     """
     away = -1.0 if light else 1.0
-    given, colorless = slots
+    colorless = slots.colorless
 
     @cache
     def limit_of(slot: Lch) -> float:
@@ -171,8 +184,39 @@ def finish_slots(
         # distance to it that the chroma does not give.
         return limit + away * math.sqrt(max(FREE_DISTANCE**2 - slot.chroma**2, 0.0))
 
+    def attempt(margin: float) -> list[np.ndarray]:
+        spread = _spread_and_turn(slots, limit_of, light, _needed(margin))
+        return [
+            enforce_in_gamut(s.in_gamut(), background, min_contrast) for s in spread
+        ]
+
+    usual = attempt(_MARGIN)
+    if _are_apart(usual):
+        return usual
+    larger = (attempt(margin) for margin in _LARGER_MARGINS)
+    return next((colors for colors in larger if _are_apart(colors)), usual)
+
+
+def _needed(margin: float) -> np.ndarray:
+    """The distance every two slots need before rounding, with the margin for it."""
+    needed = _DISTANCE_TO_KEEP + margin
+    np.fill_diagonal(needed, 0.0)
+    return needed
+
+
+def _are_apart(colors: list[np.ndarray]) -> bool:
+    """Whether every two slots keep their distance as 8-bit colors."""
+    rounded = np.array([hex_to_oklab(oklab_to_hex(c)) for c in colors])
+    return bool((_distances(rounded) >= _DISTANCE_TO_KEEP).all())
+
+
+def _spread_and_turn(
+    slots: Slots, limit_of: Callable[[Lch], float], light: bool, needed: np.ndarray
+) -> list[Lch]:
+    """The slots spread along lightness, with hues turned as far as that needs."""
+    given, colorless = slots
     turned = given
-    spread, shortfall = _spread(turned, limit_of, light, keep_order=colorless)
+    spread, shortfall = _spread(turned, limit_of, light, needed, keep_order=colorless)
     for _ in range(_MAX_TURNS):
         if colorless or shortfall.max() <= _TOLERANCE:
             break
@@ -180,14 +224,17 @@ def finish_slots(
         if further == turned:
             break
         turned = further
-        spread, shortfall = _spread(turned, limit_of, light, keep_order=colorless)
-    return [enforce_in_gamut(s.in_gamut(), background, min_contrast) for s in spread]
+        spread, shortfall = _spread(
+            turned, limit_of, light, needed, keep_order=colorless
+        )
+    return spread
 
 
 def _spread(
     slots: list[Lch],
     limit_of: Callable[[Lch], float],
     light: bool,
+    needed: np.ndarray,
     *,
     keep_order: bool,
 ) -> tuple[list[Lch], np.ndarray]:
@@ -200,14 +247,14 @@ def _spread(
     start = np.clip(given, lowest, highest)
     orders = [np.argsort(given).tolist()] if keep_order else _orders(given, start)
     spread = _at_lightness(slots, away * start)
-    gaps = np.zeros_like(_NEEDED)
+    gaps = np.zeros_like(needed)
     for _ in range(_MAX_PASSES):
         # The gamut gives a slot another chroma at another lightness, and so other
         # gaps. They only grow, or two passes could undo each other forever.
-        gaps = np.maximum(gaps, _height_gaps(spread))
+        gaps = np.maximum(gaps, _height_gaps(spread, needed))
         heights, has_room = _spread_heights(start, orders, gaps, lowest, highest)
         spread = _at_lightness(slots, away * heights)
-        shortfall = _NEEDED - _distances(spread)
+        shortfall = needed - _distances(_in_gamut(spread))
         if shortfall.max() <= _TOLERANCE or not has_room:
             break
     return spread, shortfall
@@ -220,16 +267,19 @@ def _at_lightness(slots: list[Lch], lightness: np.ndarray) -> list[Lch]:
     ]
 
 
-def _distances(slots: list[Lch], axes: slice = slice(None)) -> np.ndarray:
-    """The Oklab distance between every two slots in gamut, along the given axes."""
-    colors = np.array([s.in_gamut() for s in slots])[:, axes]
+def _in_gamut(slots: list[Lch]) -> np.ndarray:
+    return np.array([s.in_gamut() for s in slots])
+
+
+def _distances(colors: np.ndarray) -> np.ndarray:
+    """The Oklab distance between every two colors, one color in each row."""
     return np.linalg.norm(colors[:, None] - colors[None], axis=2)
 
 
-def _height_gaps(slots: list[Lch]) -> np.ndarray:
+def _height_gaps(slots: list[Lch], needed: np.ndarray) -> np.ndarray:
     """The height difference every two slots need, given their hues and chromas."""
-    flat = _distances(slots, slice(1, None))
-    return np.sqrt(np.maximum(_NEEDED**2 - flat**2, 0.0))
+    flat = _distances(_in_gamut(slots)[:, 1:])
+    return np.sqrt(np.maximum(needed**2 - flat**2, 0.0))
 
 
 def _orders(given: np.ndarray, start: np.ndarray) -> list[list[int]]:

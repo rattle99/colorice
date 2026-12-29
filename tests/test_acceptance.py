@@ -112,6 +112,28 @@ def test_colors_are_told_apart(extractions, palettes, variant):
             assert np.linalg.norm(color - bright) >= 0.035, image
 
 
+def test_very_dark_slots_are_told_apart():
+    """Rounding to 8 bits moves them most: the usual margin leaves two 0.0484 apart."""
+    colors = [
+        [0.146782, 0.002269, -0.00828],
+        [0.319864, -0.049384, 0.017687],
+        [0.288579, 0.07692, 0.01134],
+        [0.278606, 0.013673, -0.077689],
+        [0.175232, 0.004985, -0.023943],
+        [0.168648, 0.01455, -0.005304],
+        [0.165152, -0.003513, -0.00546],
+        [0.303531, -0.044944, 0.015102],
+    ]
+    shares = [0.795174, 0.002779, 0.066428, 0.066318]
+    shares += [0.001931, 0.001743, 0.001539, 0.064089]
+    extraction = Extraction([np.array(c) for c in colors], shares, 0.175358)
+    palette = _palette(extraction, "vibrant", "light", 0.5)
+    slots = [hex_to_oklab(c) for c in palette[1:7]]
+    assert np.linalg.norm(slots[0] - slots[1]) >= 0.10, palette
+    distances = [np.linalg.norm(a - b) for a, b in combinations(slots, 2)]
+    assert min(distances) >= 0.05, palette
+
+
 def test_no_similar_colors(palettes):
     similar = {v: validate_palette(palettes[("blocks", *v)]) for v in VARIANTS}
     assert not any(similar.values()), similar
