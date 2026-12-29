@@ -7,7 +7,7 @@ the background and keeps them apart.
 
 import math
 from collections.abc import Callable
-from functools import cache
+from functools import cache, lru_cache
 from itertools import combinations
 from typing import NamedTuple
 
@@ -66,6 +66,9 @@ _HUE_STEP, _MAX_HUE_TURN = 6.0, 36.0
 _MAX_TURNS, _MAX_PASSES = 30, 6
 # Values this close are equal, so that the last digits of a number decide nothing.
 _DIGITS = 6
+# How many colors inside the gamut are remembered. The search for one is slow, and when
+# the slots have little room the same few are asked for thousands of times.
+_REMEMBERED_COLORS = 1024
 
 
 class Lch(NamedTuple):
@@ -80,7 +83,15 @@ class Lch(NamedTuple):
         return cls(float(color[0]), oklab_chroma(color), oklab_hue(color))
 
     def in_gamut(self) -> np.ndarray:
-        return gamut_clamp(oklab_from_lch(*self))
+        return _clamped(*self)
+
+
+@lru_cache(maxsize=_REMEMBERED_COLORS)
+def _clamped(lightness: float, chroma: float, hue: float) -> np.ndarray:
+    color = gamut_clamp(oklab_from_lch(lightness, chroma, hue))
+    # Every caller gets this same array: a write would change it for all of them.
+    color.setflags(write=False)
+    return color
 
 
 class Slots(NamedTuple):

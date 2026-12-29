@@ -88,6 +88,13 @@ def _hue_gap(a: float, b: float) -> float:
     return abs((a - b + 180) % 360 - 180)
 
 
+def test_a_color_in_gamut_is_shared_and_cannot_be_written():
+    color = Lch(0.6, 0.3, 25.0).in_gamut()
+    with pytest.raises(ValueError):
+        color[0] = 0.0
+    np.testing.assert_array_equal(color, Lch(0.6, 0.3, 25.0).in_gamut())
+
+
 def test_slots_take_the_colors_nearest_their_hues():
     dark, light = oklab_from_lch(0.15, 0, 0), oklab_from_lch(0.95, 0, 0)
     red, green, blue = (oklab_from_lch(0.65, 0.12, hue) for hue in (28, 150, 258))
