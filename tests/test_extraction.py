@@ -12,7 +12,6 @@ from colorice.extraction import (
     _extract_array,
     _farthest_first,
     _load_image,
-    fill_color_gaps,
 )
 from colorice.oklab import srgb_to_oklab
 
@@ -101,29 +100,6 @@ def test_one_color_image():
     colors = _extract_array(np.full((20, 20, 3), 0.5), N_COLORS, SEED).colors
     assert len(colors) >= 1
     assert np.isfinite(colors).all()
-
-
-def test_fill_color_gaps_adds_missing():
-    """Should synthesize colors for missing hue sectors."""
-    # Only provide red-ish colors
-    red_colors = [
-        srgb_to_oklab(np.array([[0.9, 0.1, 0.1]]))[0],
-        srgb_to_oklab(np.array([[0.8, 0.2, 0.1]]))[0],
-    ]
-    filled = fill_color_gaps(red_colors)
-    assert len(filled) > len(red_colors), "Should have added synthetic colors"
-
-
-def test_fill_color_gaps_preserves_existing():
-    """Should not remove existing colors."""
-    colors = [
-        srgb_to_oklab(np.array([[1.0, 0.0, 0.0]]))[0],
-        srgb_to_oklab(np.array([[0.0, 1.0, 0.0]]))[0],
-    ]
-    filled = fill_color_gaps(colors)
-    # Original colors should still be present
-    for orig in colors:
-        assert any(np.allclose(orig, f, atol=0.001) for f in filled)
 
 
 @pytest.mark.parametrize(

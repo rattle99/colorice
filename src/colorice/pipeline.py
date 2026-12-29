@@ -11,7 +11,7 @@ from typing import Any
 
 from colorice.cache import get_cache_key, load_cached, save_cache
 from colorice.config import Defaults
-from colorice.extraction import Extraction, extract, fill_color_gaps
+from colorice.extraction import Extraction, extract
 from colorice.moods import BaseMood, MoodRegistry
 from colorice.palette import assign_ansi_roles, snap_near_grays
 from colorice.scheme import ColorScheme, check_wallpaper
@@ -75,15 +75,12 @@ def build_palette(
     semantic: bool,
 ) -> list[str]:
     """One mood's 16 hex colours from an image's Extraction."""
-    colors = snap_near_grays(extraction.colors)
-    if semantic:
-        colors = fill_color_gaps(colors)
     return assign_ansi_roles(
-        mood.transform(colors),
+        mood.transform(snap_near_grays(extraction.colors)),
         mean_lightness=extraction.mean_lightness,
         min_contrast=min_contrast,
         light=light,
-        semantic=semantic,
+        strength=1.0 if semantic else 0.0,
     )
 
 

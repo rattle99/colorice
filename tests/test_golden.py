@@ -23,7 +23,9 @@ SNAPSHOT = Path(__file__).parent / "golden" / "palettes.json"
 MOODS = MoodRegistry.list_names()
 
 # A last-digit floating-point difference between platforms can move a channel
-# across a rounding edge.
+# across a rounding edge. It moves no palette further: checked by moving the
+# results of cbrt, arctan2, cos, sin, sqrt and the sRGB power, except exact zeros,
+# one unit in the last place.
 MAX_CHANNEL_STEP = 1
 # Oklab distance a stable extraction may move.
 STABLE_DISTANCE = 0.02
@@ -50,20 +52,6 @@ _STABLE_EXTRACTIONS = [
     "pastel",  # 0.009
     "sky",  # 0.000
 ]
-
-# (image, mood, assignment) whose palettes floating-point noise decides, so a
-# last-digit difference between platforms can change whole slots. On an image
-# with no green, cool moves the synthesized green to hue 175.0, the boundary
-# between green and cyan; on one with neither red nor magenta, warm gives the
-# synthesized red and magenta the same chroma in the red sector. Found by moving
-# library results other than exact zeros one unit in the last place; no other
-# entry moved.
-_NOISE_DECIDED = {
-    ("gradient", "cool", "semantic"),
-    ("single_hue", "cool", "semantic"),
-    ("sky", "cool", "semantic"),
-    ("single_hue", "warm", "semantic"),
-}
 
 
 def _key(*parts: str) -> str:
@@ -146,8 +134,6 @@ def golden(request: pytest.FixtureRequest, extractions: dict[str, Extraction]) -
     list(product(IMAGES, MOODS, MODES, ASSIGNMENTS)),
 )
 def test_palette_matches_snapshot(golden, image, mood, mode, assignment):
-    if (image, mood, assignment) in _NOISE_DECIDED:
-        pytest.skip("floating-point noise decides this palette")
     stored = golden["palettes"][_key(image, mood, mode, assignment)]
     got = _palette(golden["extracted"][image], mood, mode, assignment)
     off = [

@@ -1,0 +1,238 @@
+"""The six color slots, color1 to color6, built in three steps.
+
+match_slots gives each slot the wallpaper color nearest its hue, turn_hues moves
+the slots' hues toward the ANSI ones, and finish_slots makes the six readable on
+the background and keeps them apart.
+"""
+
+from collections.abc import Callable
+from functools import cache
+from itertools import combinations
+from typing import NamedTuple
+
+import numpy as np
+
+from colorice.contrast import enforce_in_gamut
+from colorice.moods import _shortest_hue_shift
+from colorice.oklab import gamut_clamp, oklab_chroma, oklab_from_lch, oklab_hue
+
+# Oklab hue in degrees of each slot: red, green, yellow, blue, magenta, cyan.
+ANSI_HUES = (25.0, 145.0, 85.0, 265.0, 315.0, 200.0)
+_RED, _GREEN = 0, 1
+_SLOTS = range(len(ANSI_HUES))
+
+# A color this close to the background or the text would be hard to tell from it.
+_TOO_CLOSE = 0.05
+# The slots of an image with no color at all; the lightness is by light theme or not.
+_QUIET_CHROMA = 0.08
+_QUIET_LIGHTNESS = {False: 0.72, True: 0.45}
+# With less chroma a slot looks nearly gray.
+_MIN_CHROMA = 0.05
+
+# The far end of the slots' lightness band, by light theme or not. The end near
+# the background is each slot's own contrast limit.
+_BAND_END = {False: 0.87, True: 0.20}
+# The Oklab distance to keep between two slots, and between red and green. The
+# margin covers the rounding to 8-bit colors.
+_MARGIN = 0.006
+_NEEDED = np.full((len(ANSI_HUES), len(ANSI_HUES)), 0.05 + _MARGIN)
+_NEEDED[_RED, _GREEN] = _NEEDED[_GREEN, _RED] = 0.10 + _MARGIN
+np.fill_diagonal(_NEEDED, 0.0)
+# This much of the margin may stay open: the gamut's edge moves with each spread.
+_TOLERANCE = 0.002
+# A hue is turned by this many degrees at a time, up to the limit.
+_HUE_STEP, _MAX_HUE_TURN = 6.0, 36.0
+# When this many turns, or passes over the gaps, are not enough, the last is used.
+_MAX_TURNS, _MAX_PASSES = 30, 6
+# Values this close are equal, so that the last digits of a number decide nothing.
+_DIGITS = 6
+
+
+class Lch(NamedTuple):
+    """Oklab lightness, chroma and hue in degrees; not always inside the sRGB gamut."""
+
+    lightness: float
+    chroma: float
+    hue: float
+
+    @classmethod
+    def of(cls, color: np.ndarray) -> "Lch":
+        return cls(float(color[0]), oklab_chroma(color), oklab_hue(color))
+
+    def in_gamut(self) -> np.ndarray:
+        return gamut_clamp(oklab_from_lch(*self))
+
+
+def contrast_limit(color: Lch, background: np.ndarray, min_contrast: float) -> float:
+    """The lightness nearest the background's at which the color has the contrast."""
+    start = oklab_from_lch(float(background[0]), color.chroma, color.hue)
+    return float(enforce_in_gamut(start, background, min_contrast)[0])
+
+
+def match_slots(
+    colors: list[np.ndarray], *, avoid: list[np.ndarray], light: bool
+) -> list[Lch]:
+    """For each slot, the color nearest its hue that no other slot has taken.
+
+    An exactly gray color has no hue and is never taken; one close to a color of
+    avoid is taken only when there is no other. When the colors run out, a slot
+    takes the nearest one again.
+    """
+    chromatic = [c for c in colors if oklab_chroma(c) > 0]
+    candidates = [
+        c
+        for c in chromatic
+        if all(np.linalg.norm(c - other) > _TOO_CLOSE for other in avoid)
+    ] or chromatic
+    if not candidates:
+        return [Lch(_QUIET_LIGHTNESS[light], _QUIET_CHROMA, hue) for hue in ANSI_HUES]
+
+    choices = [Lch.of(c) for c in candidates]
+    nearest_first = sorted(
+        (round(abs(_shortest_hue_shift(choice.hue, ansi_hue)), _DIGITS), slot, index)
+        for slot, ansi_hue in enumerate(ANSI_HUES)
+        for index, choice in enumerate(choices)
+    )
+    taken: dict[int, int] = {}
+    for _, slot, index in nearest_first:
+        if slot not in taken and index not in taken.values():
+            taken[slot] = index
+    for _, slot, index in nearest_first:
+        taken.setdefault(slot, index)
+    return [choices[taken[slot]] for slot in _SLOTS]
+
+
+def turn_hues(slots: list[Lch], strength: float) -> list[Lch]:
+    """The slots with their hues moved to the ANSI ones: not at all at 0, fully at 1."""
+    return [
+        Lch(
+            slot.lightness,
+            max(slot.chroma, _MIN_CHROMA),
+            slot.hue + strength * _shortest_hue_shift(slot.hue, ansi_hue),
+        )
+        for slot, ansi_hue in zip(slots, ANSI_HUES, strict=True)
+    ]
+
+
+def finish_slots(
+    slots: list[Lch], background: np.ndarray, *, min_contrast: float, light: bool
+) -> list[np.ndarray]:
+    """The six slot colors: in gamut, readable on the background and kept apart.
+
+    Lightness keeps them apart, because on a wallpaper of one hue they are six
+    shades of it, and with turned hues they would no longer follow it. Hues are
+    turned only when the lightness band has no room.
+    """
+    limit_of = cache(lambda slot: contrast_limit(slot, background, min_contrast))
+    turned = slots
+    spread, shortfall = _spread(turned, limit_of, light)
+    for _ in range(_MAX_TURNS):
+        if shortfall.max() <= _TOLERANCE:
+            break
+        turned = _turn_closest_apart(turned, slots, shortfall)
+        spread, shortfall = _spread(turned, limit_of, light)
+    return [enforce_in_gamut(s.in_gamut(), background, min_contrast) for s in spread]
+
+
+def _spread(
+    slots: list[Lch], limit_of: Callable[[Lch], float], light: bool
+) -> tuple[list[Lch], np.ndarray]:
+    """The slots spread along lightness, and what every two still lack in distance."""
+    # A height is a lightness that grows away from the background in both modes.
+    away = -1.0 if light else 1.0
+    highest = away * _BAND_END[light]
+    lowest = np.array([away * limit_of(s) for s in slots])
+    start = np.clip([away * s.lightness for s in slots], lowest, highest)
+    spread = _at_lightness(slots, away * start)
+    gaps = np.zeros_like(_NEEDED)
+    for _ in range(_MAX_PASSES):
+        # The gamut gives a slot another chroma at another lightness, and so other
+        # gaps. They only grow, or two passes could undo each other forever.
+        gaps = np.maximum(gaps, _height_gaps(spread))
+        heights, has_room = _spread_heights(start, gaps, lowest, highest)
+        spread = _at_lightness(slots, away * heights)
+        shortfall = _NEEDED - _distances(spread)
+        if shortfall.max() <= _TOLERANCE or not has_room:
+            break
+    return spread, shortfall
+
+
+def _at_lightness(slots: list[Lch], lightness: np.ndarray) -> list[Lch]:
+    return [
+        slot._replace(lightness=float(value))
+        for slot, value in zip(slots, lightness, strict=True)
+    ]
+
+
+def _distances(slots: list[Lch], axes: slice = slice(None)) -> np.ndarray:
+    """The Oklab distance between every two slots in gamut, along the given axes."""
+    colors = np.array([s.in_gamut() for s in slots])[:, axes]
+    return np.linalg.norm(colors[:, None] - colors[None], axis=2)
+
+
+def _height_gaps(slots: list[Lch]) -> np.ndarray:
+    """The height difference every two slots need, given their hues and chromas."""
+    flat = _distances(slots, slice(1, None))
+    return np.sqrt(np.maximum(_NEEDED**2 - flat**2, 0.0))
+
+
+def _spread_heights(
+    start: np.ndarray, gaps: np.ndarray, lowest: np.ndarray, highest: float
+) -> tuple[np.ndarray, bool]:
+    """Heights near start with the gaps between them, and whether there was room."""
+
+    def attempt(order: list[int]) -> tuple[float, float, np.ndarray]:
+        heights = _stack(start, order, gaps, highest)
+        missing = np.maximum(lowest - heights, 0.0).sum()
+        moved = np.abs(heights - start).sum()
+        return round(float(missing), _DIGITS), round(float(moved), _DIGITS), heights
+
+    order = np.argsort(start.round(_DIGITS), kind="stable").tolist()
+    missing, _, heights = attempt(order)
+    if missing > 0:
+        # Green needs the widest gap, to red: at another place in the order it
+        # can make room without a turned hue.
+        others = [slot for slot in order if slot != _GREEN]
+        orders = [[*others[:i], _GREEN, *others[i:]] for i in _SLOTS]
+        missing, _, heights = min(map(attempt, orders), key=lambda a: a[:2])
+    return np.maximum(heights, lowest), missing == 0
+
+
+def _stack(
+    start: np.ndarray, order: list[int], gaps: np.ndarray, highest: float
+) -> np.ndarray:
+    """Heights in the given order, bottom to top: pushed up from start until every
+    gap is there, then down until all are at highest or below."""
+    heights = start.copy()
+    for i, slot in enumerate(order):
+        below = order[:i]
+        heights[slot] = max([heights[slot], *(heights[below] + gaps[slot, below])])
+    for i, slot in reversed(list(enumerate(order))):
+        above = order[i + 1 :]
+        heights[slot] = min(
+            [heights[slot], highest, *(heights[above] - gaps[slot, above])]
+        )
+    return heights
+
+
+def _turn_closest_apart(
+    slots: list[Lch], given: list[Lch], shortfall: np.ndarray
+) -> list[Lch]:
+    """The slots with the hues of the closest two that can turn one step further apart."""
+    closest_first = sorted(
+        combinations(_SLOTS, 2), key=lambda pair: -round(shortfall[pair], _DIGITS)
+    )
+    for i, j in closest_first:
+        shift = round(_shortest_hue_shift(slots[i].hue, slots[j].hue), _DIGITS)
+        step = _HUE_STEP if shift >= 0 else -_HUE_STEP
+        wanted = {i: slots[i].hue - step, j: slots[j].hue + step}
+        allowed = {
+            slot: hue
+            for slot, hue in wanted.items()
+            if round(abs(hue - given[slot].hue), _DIGITS) <= _MAX_HUE_TURN
+        }
+        if allowed:
+            return [
+                s._replace(hue=allowed.get(slot, s.hue)) for slot, s in enumerate(slots)
+            ]
+    return slots

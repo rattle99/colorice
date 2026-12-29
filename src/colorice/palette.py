@@ -1,13 +1,12 @@
-"""Core ANSI role assignment algorithm.
+"""The 16 terminal colors of a palette, from colors in Oklab.
 
-Maps extracted Oklab colors to the 16 ANSI terminal color slots
-with proper semantic roles.
+The background comes first, then the six color slots (colorice.slots), then every
+other color, each at a lightness where it can be told from those before it.
 """
 
 import numpy as np
 
-from colorice.contrast import enforce_contrast, ensure_distinguishable
-from colorice.extraction import HUE_CENTERS, HUE_SECTORS, _hue_in_sector
+from colorice.contrast import contrast_ratio, enforce_contrast, enforce_in_gamut
 from colorice.oklab import (
     gamut_clamp,
     oklab_chroma,
@@ -15,6 +14,7 @@ from colorice.oklab import (
     oklab_hue,
     oklab_to_hex,
 )
+from colorice.slots import Lch, contrast_limit, finish_slots, match_slots, turn_hues
 
 # A brighter image gets a lighter dark background: as the image's mean lightness
 # goes over the first range, the background's goes over the second in a straight
@@ -25,6 +25,31 @@ _DARK_BG_LIGHTNESS = (0.15, 0.28)
 _DARK_BG_MAX_CHROMA = 0.03
 # A color with less chroma looks gray, and its hue is an accident.
 _NEAR_GRAY_CHROMA = 0.02
+
+# WCAG AA for normal text. The color slots are not held to more, because the extra
+# lightness would wash their color out.
+_AA_CONTRAST = 4.5
+
+# A lightness is free when it puts the color this far from every color placed
+# before it. The free one nearest the usual place is searched for in small steps.
+_FREE_DISTANCE = 0.045
+_SEARCH_STEP = 0.01
+# Keeps the last digit from deciding when a distance or a step fits exactly.
+_EPSILON = 1e-6
+
+# Lightness steps are away from the background. An end is the lightness farthest
+# from the background that a color can have, by light theme or not.
+_TEXT_END = {False: 0.90, True: 0.12}  # leaves room for color15
+# When the text has no free place it is tried with less of its chroma.
+_TEXT_CHROMA_SHARES = (1.0, 0.5, 0.0)
+_BRIGHT_TEXT_STEP = 0.07
+_BRIGHT_TEXT_END = {False: 0.98, True: 0.03}
+_BRIGHT_STEP = 0.10
+_BRIGHT_END = {False: 0.94, True: 0.10}
+_BRIGHT_CHROMA = 1.1
+# color15 and the bright colors are at least this far beyond the color they brighten.
+_MIN_STEP = 0.04
+_COLOR8_RANGE = 0.10
 
 
 def snap_near_grays(colors: list[np.ndarray]) -> list[np.ndarray]:
@@ -64,217 +89,109 @@ def _pick_background(
     return gamut_clamp(oklab_from_lch(L, C, h))
 
 
-def _pick_foreground(
-    colors: list[np.ndarray],
-    bg: np.ndarray,
-    min_contrast: float = 7.0,
-    light: bool = False,
-) -> np.ndarray:
-    """Pick foreground: highest contrast against bg."""
-    if light:
-        candidates = sorted(colors, key=lambda c: float(c[0]))
-    else:
-        candidates = sorted(colors, key=lambda c: float(c[0]), reverse=True)
+class _Placer:
+    """Adds colors to a palette, each where it can be told from those before it."""
 
-    # Start with the lightest/darkest candidate
-    fg = candidates[0] if candidates else oklab_from_lch(0.95, 0.0, 0.0)
-    return enforce_contrast(fg, bg, min_contrast)
+    def __init__(self, background: np.ndarray, slots: list[np.ndarray]) -> None:
+        self._background = background
+        self._placed = [background, *slots]
 
+    def place(
+        self, *choices: Lch, between: tuple[float, float], min_contrast: float
+    ) -> np.ndarray:
+        """Add the first choice that has a free lightness between the two given.
 
-def _classify_by_hue(colors: list[np.ndarray]) -> dict[str, list[np.ndarray]]:
-    """Classify colors into hue sectors."""
-    classified: dict[str, list[np.ndarray]] = {name: [] for name in HUE_SECTORS}
+        Of the free ones it gets the nearest to its own. When no choice has one,
+        the first is added at its own lightness, or the nearest with the contrast.
+        """
+        places = (self._free_color(c, between, min_contrast) for c in choices)
+        color = next((place for place in places if place is not None), None)
+        if color is None:
+            usual = _clipped(choices[0], between).in_gamut()
+            color = enforce_in_gamut(usual, self._background, min_contrast)
+        self._placed.append(color)
+        return color
 
-    for c in colors:
-        h = oklab_hue(c)
-        for sector_name, ranges in HUE_SECTORS.items():
-            if _hue_in_sector(h, ranges):
-                classified[sector_name].append(c)
-                break
-
-    return classified
-
-
-def _select_or_synthesize(
-    classified: dict[str, list[np.ndarray]],
-    colors: list[np.ndarray],
-) -> dict[str, np.ndarray]:
-    """Select best candidate per sector, or synthesize if missing."""
-    # Compute median L and C for synthesis fallback
-    lightnesses = [float(c[0]) for c in colors]
-    chromas = [oklab_chroma(c) for c in colors]
-    median_L = float(np.median(lightnesses))
-    median_C = float(np.median(chromas))
-
-    selected = {}
-    for sector_name in HUE_SECTORS:
-        candidates = classified[sector_name]
-        if candidates:
-            # Pick most saturated
-            selected[sector_name] = max(candidates, key=oklab_chroma)
-        else:
-            # Synthesize at sector center
-            center_hue = HUE_CENTERS[sector_name]
-            selected[sector_name] = gamut_clamp(
-                oklab_from_lch(median_L, median_C, center_hue)
-            )
-
-    return selected
+    def _free_color(
+        self, wanted: Lch, between: tuple[float, float], min_contrast: float
+    ) -> np.ndarray | None:
+        background = oklab_to_hex(self._background)
+        start = _clipped(wanted, between).lightness
+        down, up = (
+            int(abs(end - start) / _SEARCH_STEP + _EPSILON) for end in sorted(between)
+        )
+        for step in sorted(range(-down, up + 1), key=abs):
+            color = wanted._replace(lightness=start + step * _SEARCH_STEP).in_gamut()
+            if contrast_ratio(oklab_to_hex(color), background) >= min_contrast and all(
+                np.linalg.norm(color - other) >= _FREE_DISTANCE - _EPSILON
+                for other in self._placed
+            ):
+                return color
+        return None
 
 
-def _assign_semantic(
-    colors: list[np.ndarray],
+def _clipped(color: Lch, between: tuple[float, float]) -> Lch:
+    """The color with its lightness moved to the nearer end when outside the two."""
+    return color._replace(
+        lightness=min(max(color.lightness, min(between)), max(between))
+    )
+
+
+def _place_others(
+    text_source: Lch,
+    slots: list[np.ndarray],
+    background: np.ndarray,
+    *,
     min_contrast: float,
+    slot_contrast: float,
     light: bool,
-    mean_lightness: float,
-) -> list[str]:
-    """Semantic assignment — colors mapped to ANSI slots by hue zone.
+) -> tuple[np.ndarray, np.ndarray, list[np.ndarray], np.ndarray]:
+    """The text color, color8, the six bright colors and color15."""
+    away = -1.0 if light else 1.0
+    placer = _Placer(background, slots)
 
-    Red always looks red, green looks green, etc.
-    Missing hue sectors are synthesized.
-    """
-    bg = _pick_background(colors, light, mean_lightness=mean_lightness)
-    fg = _pick_foreground(colors, bg, min_contrast, light)
+    text = placer.place(
+        *(
+            text_source._replace(chroma=text_source.chroma * share)
+            for share in _TEXT_CHROMA_SHARES
+        ),
+        between=(
+            contrast_limit(text_source, background, min_contrast),
+            _TEXT_END[light],
+        ),
+        min_contrast=min_contrast,
+    )
 
-    remaining = [
-        c
-        for c in colors
-        if float(np.linalg.norm(c - bg)) > 0.05 and float(np.linalg.norm(c - fg)) > 0.05
-    ]
-    if not remaining:
-        remaining = list(colors)
+    def place_beyond(
+        color: Lch, usual_step: float, end: float, chroma_factor: float = 1.0
+    ) -> np.ndarray:
+        """Place a variant of the color that is further from the background."""
+        return placer.place(
+            Lch(
+                color.lightness + away * usual_step,
+                color.chroma * chroma_factor,
+                color.hue,
+            ),
+            between=(color.lightness + away * _MIN_STEP, end),
+            min_contrast=slot_contrast,
+        )
 
-    classified = _classify_by_hue(remaining)
-    selected = _select_or_synthesize(classified, colors)
+    bright_text = place_beyond(Lch.of(text), _BRIGHT_TEXT_STEP, _BRIGHT_TEXT_END[light])
+    brights = {}
+    # The slot farthest from the background has the least room beyond it.
+    for i in sorted(range(len(slots)), key=lambda i: -away * float(slots[i][0])):
+        brights[i] = place_beyond(
+            Lch.of(slots[i]), _BRIGHT_STEP, _BRIGHT_END[light], _BRIGHT_CHROMA
+        )
 
-    ansi_colors_lab = [
-        selected["red"],
-        selected["green"],
-        selected["yellow"],
-        selected["blue"],
-        selected["magenta"],
-        selected["cyan"],
-    ]
-
-    return _build_palette(bg, fg, ansi_colors_lab, min_contrast, light)
-
-
-def _assign_aesthetic(
-    colors: list[np.ndarray],
-    min_contrast: float,
-    light: bool,
-    mean_lightness: float,
-) -> list[str]:
-    """Aesthetic assignment — colors sorted by lightness, no hue enforcement.
-
-    Produces palettes that closely match the wallpaper's actual colors.
-    Color1 might be purple, color2 might be pink — semantics are ignored.
-    """
-    bg = _pick_background(colors, light, mean_lightness=mean_lightness)
-    fg = _pick_foreground(colors, bg, min_contrast, light)
-
-    # Filter out colors too close to bg/fg
-    remaining = [
-        c
-        for c in colors
-        if float(np.linalg.norm(c - bg)) > 0.05 and float(np.linalg.norm(c - fg)) > 0.05
-    ]
-    if not remaining:
-        remaining = list(colors)
-
-    # Sort by chroma (most vivid first) then pick top 6
-    remaining.sort(key=oklab_chroma, reverse=True)
-
-    # Take up to 6, pad with lightness-sorted duplicates if needed
-    ansi_colors_lab = remaining[:6]
-    while len(ansi_colors_lab) < 6:
-        # Duplicate with slight lightness shift
-        base = ansi_colors_lab[len(ansi_colors_lab) % len(remaining)]
-        shifted = base.copy()
-        shifted[0] = min(1.0, float(shifted[0]) + 0.08)
-        ansi_colors_lab.append(shifted)
-
-    # Sort the 6 by lightness for a natural gradient
-    ansi_colors_lab.sort(key=lambda c: float(c[0]))
-
-    return _build_palette(bg, fg, ansi_colors_lab, min_contrast, light)
-
-
-def _build_palette(
-    bg: np.ndarray,
-    fg: np.ndarray,
-    ansi_colors_lab: list[np.ndarray],
-    min_contrast: float,
-    light: bool,
-) -> list[str]:
-    """Build the 16-color palette from bg, fg, and 6 ANSI colors."""
-    # Colored slots (color1-6, brights) target WCAG AA (4.5:1) as a HARD
-    # CEILING — pushing higher forces L toward bg's complement and washes
-    # out chroma. If the user dials --min-contrast below 4.5, we honour
-    # that lower target. min_contrast is applied at full value to fg only.
-    colored_contrast = min(min_contrast, 4.5)
-    for i in range(len(ansi_colors_lab)):
-        ansi_colors_lab[i] = enforce_contrast(ansi_colors_lab[i], bg, colored_contrast)
-
-    ansi_colors_lab = ensure_distinguishable(ansi_colors_lab, min_delta=0.05)
-
-    # Bright variants
-    bright_bg = bg.copy()
-    if light:
-        bright_bg[0] = max(0.0, bright_bg[0] - 0.15)
-    else:
-        bright_bg[0] = min(1.0, bright_bg[0] + 0.15)
-    # color8 is used for subdued text (prompt secondary, comments) —
-    # enforce WCAG AA contrast (4.5:1) so it's readable as normal-size text
-    bright_bg = enforce_contrast(bright_bg, bg, 4.5)
-
-    # Cap bright L away from the gamut extremes — at L≈1.0 with high chroma,
-    # gamut_clamp pulls saturated colors toward pure white and bright_fg also
-    # ends up at white, causing color14 and color15 to collapse to the same hex.
-    bright_L_max = 0.92
-    bright_L_min = 0.08
-
-    bright_colors = []
-    for c in ansi_colors_lab:
-        bc = c.copy()
-        if light:
-            bc[0] = max(bright_L_min, bc[0] - 0.10)
-        else:
-            bc[0] = min(bright_L_max, bc[0] + 0.10)
-        C = oklab_chroma(bc)
-        h = oklab_hue(bc)
-        bc = oklab_from_lch(float(bc[0]), C * 1.1, h)
-        bc = gamut_clamp(bc)
-        bright_colors.append(enforce_contrast(bc, bg, colored_contrast))
-
-    bright_fg = fg.copy()
-    if light:
-        bright_fg[0] = max(bright_L_min, bright_fg[0] - 0.08)
-    else:
-        bright_fg[0] = min(bright_L_max, bright_fg[0] + 0.08)
-    # color15 should always be readable against bg
-    bright_fg = enforce_contrast(bright_fg, bg, colored_contrast)
-
-    palette = [
-        bg,  # 0
-        ansi_colors_lab[0],  # 1
-        ansi_colors_lab[1],  # 2
-        ansi_colors_lab[2],  # 3
-        ansi_colors_lab[3],  # 4
-        ansi_colors_lab[4],  # 5
-        ansi_colors_lab[5],  # 6
-        fg,  # 7
-        bright_bg,  # 8
-        bright_colors[0],  # 9
-        bright_colors[1],  # 10
-        bright_colors[2],  # 11
-        bright_colors[3],  # 12
-        bright_colors[4],  # 13
-        bright_colors[5],  # 14
-        bright_fg,  # 15
-    ]
-
-    return [oklab_to_hex(gamut_clamp(c)) for c in palette]
+    tint = Lch.of(background)
+    limit = contrast_limit(tint, background, _AA_CONTRAST)
+    color8 = placer.place(
+        tint,
+        between=(limit, limit + away * _COLOR8_RANGE),
+        min_contrast=_AA_CONTRAST,
+    )
+    return text, color8, [brights[i] for i in range(len(slots))], bright_text
 
 
 ANSI_SLOT_NAMES = [
@@ -325,19 +242,39 @@ def assign_ansi_roles(
     mean_lightness: float,
     min_contrast: float = 7.0,
     light: bool = False,
-    semantic: bool = False,
+    strength: float = 0.0,
 ) -> list[str]:
     """Assign 16 ANSI colors from extracted Oklab colors.
 
     Args:
         mean_lightness: The image's mean Oklab lightness, which sets how dark a
                         dark background is.
-        semantic: If True, enforce hue-zone mapping (red looks red, etc).
-                  If False, assign aesthetically (wallpaper-matching, like pywal).
+        min_contrast: The contrast of the text with the background. The color
+                      slots, the bright colors and color15 need it only up to 4.5.
+        strength: How far the hue of each color slot goes from the wallpaper's (0)
+                  to the ANSI one (1), where red looks red.
 
     Returns list of 16 hex strings (color0 through color15).
     """
-    if semantic:
-        return _assign_semantic(colors, min_contrast, light, mean_lightness)
-    else:
-        return _assign_aesthetic(colors, min_contrast, light, mean_lightness)
+    background = _pick_background(colors, light, mean_lightness=mean_lightness)
+    slot_contrast = min(min_contrast, _AA_CONTRAST)
+    text_source = (min if light else max)(colors, key=lambda c: float(c[0]))
+    first_text = enforce_contrast(text_source, background, min_contrast)
+
+    matched = match_slots(colors, avoid=[background, first_text], light=light)
+    slots = finish_slots(
+        turn_hues(matched, strength),
+        background,
+        min_contrast=slot_contrast,
+        light=light,
+    )
+    text, color8, brights, color15 = _place_others(
+        Lch.of(text_source),
+        slots,
+        background,
+        min_contrast=min_contrast,
+        slot_contrast=slot_contrast,
+        light=light,
+    )
+    palette = [background, *slots, text, color8, *brights, color15]
+    return [oklab_to_hex(c) for c in palette]

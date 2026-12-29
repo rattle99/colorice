@@ -13,7 +13,7 @@ import numpy as np
 from PIL import Image
 from sklearn.cluster import KMeans
 
-from colorice.oklab import oklab_chroma, oklab_from_lch, oklab_hue, srgb_to_oklab
+from colorice.oklab import srgb_to_oklab
 
 # Raise this whenever the same image can give a different Extraction: it is part
 # of the cache key, so results stored by an older version are not used.
@@ -155,56 +155,3 @@ def _nearest_shares(pixels: np.ndarray, colors: list[np.ndarray]) -> list[float]
     distances = np.linalg.norm(pixels[:, None] - np.array(colors), axis=2)
     counts = np.bincount(distances.argmin(axis=1), minlength=len(colors))
     return (counts / len(pixels)).tolist()
-
-
-# Hue sectors for ANSI color roles
-HUE_SECTORS = {
-    "red": [(330, 360), (0, 50)],
-    "yellow": [(50, 120)],
-    "green": [(120, 175)],
-    "cyan": [(175, 240)],
-    "blue": [(240, 300)],
-    "magenta": [(300, 330)],
-}
-
-# Center hue for synthesis when a sector has no extracted color
-HUE_CENTERS = {
-    "red": 25,
-    "yellow": 85,
-    "green": 145,
-    "cyan": 200,
-    "blue": 265,
-    "magenta": 315,
-}
-
-
-def _hue_in_sector(hue: float, ranges: list[tuple[float, float]]) -> bool:
-    """Check if a hue angle falls within any of the given ranges."""
-    return any(lo <= hue < hi for lo, hi in ranges)
-
-
-def fill_color_gaps(
-    colors: list[np.ndarray],
-    min_colors: int = 8,
-) -> list[np.ndarray]:
-    """Ensure all hue sectors have at least one color.
-
-    If a sector is missing, synthesize a color at the sector's center hue
-    using the median lightness and chroma from existing colors.
-    """
-    result = list(colors)
-
-    # Compute median L and C from extracted colors
-    lightnesses = [float(c[0]) for c in colors]
-    chromas = [oklab_chroma(c) for c in colors]
-    median_L = float(np.median(lightnesses))
-    median_C = float(np.median(chromas))
-
-    for sector_name, ranges in HUE_SECTORS.items():
-        has_color = any(_hue_in_sector(oklab_hue(c), ranges) for c in result)
-        if not has_color:
-            center_hue = HUE_CENTERS[sector_name]
-            synthesized = oklab_from_lch(median_L, median_C, center_hue)
-            result.append(synthesized)
-
-    return result

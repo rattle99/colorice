@@ -3,6 +3,7 @@
 import numpy as np
 
 from colorice.oklab import (
+    gamut_clamp,
     hex_to_srgb,
     oklab_chroma,
     oklab_from_lch,
@@ -92,32 +93,16 @@ def enforce_contrast(
     return best
 
 
-def ensure_distinguishable(
-    colors: list[np.ndarray],
-    min_delta: float = 0.05,
-    max_iterations: int = 8,
-) -> list[np.ndarray]:
-    """Nudge colors apart if their Oklab Euclidean distance < min_delta.
+def enforce_in_gamut(
+    fg_lab: np.ndarray, bg_lab: np.ndarray, min_ratio: float
+) -> np.ndarray:
+    """enforce_contrast for a color that is then put inside the sRGB gamut.
 
-    A single pair-by-pair pass isn't sufficient when 3+ colors are clustered,
-    since nudging (i,j) can leave (j,k) inside the threshold. Iterate until
-    no pair is below min_delta or max_iterations is reached.
+    Less chroma changes the contrast a little, so the two steps are repeated
+    until the hex color has it.
     """
-    result = [c.copy() for c in colors]
-
-    for _ in range(max_iterations):
-        changed = False
-        for i in range(len(result)):
-            for j in range(i + 1, len(result)):
-                dist = float(np.linalg.norm(result[i] - result[j]))
-                if dist < min_delta and dist > 0:
-                    # Push apart along the vector between them
-                    direction = (result[j] - result[i]) / dist
-                    nudge = (min_delta - dist) / 2
-                    result[i] = result[i] - direction * nudge
-                    result[j] = result[j] + direction * nudge
-                    changed = True
-        if not changed:
+    for _ in range(8):
+        fg_lab = gamut_clamp(enforce_contrast(fg_lab, bg_lab, min_ratio))
+        if contrast_ratio(oklab_to_hex(fg_lab), oklab_to_hex(bg_lab)) >= min_ratio:
             break
-
-    return result
+    return fg_lab
