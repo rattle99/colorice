@@ -304,13 +304,26 @@ def _run_image(
 
         selected = interactive_select(schemes)
     if not args.quiet:
-        from colorice.palette import validate_palette
-
-        for warning in validate_palette(selected.colors):
-            print(warning, file=sys.stderr)
+        _report_palette(selected.colors)
     # Lines about the extraction came first, so an empty line sets this one apart.
     _save(selected, args, blank_before=True)
     return selected
+
+
+def _report_palette(colors: list[str]) -> None:
+    """Name the colors that are hard to tell apart, or say why all are gray."""
+    from colorice.palette import is_gray_palette, validate_palette
+
+    if is_gray_palette(colors):
+        # 16 grays have little room between them, so many are always similar.
+        status(
+            "Note: this wallpaper has no color, so the palette is gray. "
+            "Use --strength to add color.",
+            quiet=False,
+        )
+        return
+    for warning in validate_palette(colors):
+        print(warning, file=sys.stderr)
 
 
 def _image_path(args: argparse.Namespace) -> str:

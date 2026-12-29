@@ -20,19 +20,25 @@ ANSI_HUES = (25, 145, 85, 265, 315, 200)
 VARIANTS = list(product(MoodRegistry.list_names(), MODES, STRENGTHS))
 
 
-def _palette(extraction: Extraction, mood: str, mode: str, strength: str) -> list[str]:
+def _palette(
+    extraction: Extraction, mood: str, mode: str, strength: float
+) -> list[str]:
     return build_palette(
         extraction,
         MoodRegistry.get(mood),
         min_contrast=MIN_CONTRAST,
         light=MODES[mode],
-        strength=STRENGTHS[strength],
+        strength=strength,
     )
+
+
+def _all_gray(colors: list[str]) -> bool:
+    return all(len(set(hex_to_rgb255(c))) == 1 for c in colors)
 
 
 def _is_neutral(palette: list[str]) -> bool:
     """Whether the background, both text colours and the quiet text are exactly gray."""
-    return all(len(set(hex_to_rgb255(palette[slot]))) == 1 for slot in (0, 7, 8, 15))
+    return _all_gray([palette[slot] for slot in (0, 7, 8, 15)])
 
 
 def _hue_gap(a: float, b: float) -> float:
@@ -54,9 +60,11 @@ def _ansi_gaps(palette: list[str]) -> list[float]:
 def palettes(extractions) -> dict[tuple[str, str, str, str], list[str]]:
     """The palette of every generated image, mood, mode and strength."""
     return {
-        (image, *variant): _palette(extraction, *variant)
+        (image, mood, mode, strength): _palette(
+            extraction, mood, mode, STRENGTHS[strength]
+        )
         for image, extraction in extractions.items()
-        for variant in VARIANTS
+        for mood, mode, strength in VARIANTS
     }
 
 
@@ -86,14 +94,17 @@ def test_contrast(palettes, variant):
 
 
 @pytest.mark.parametrize("variant", VARIANTS, ids=" ".join)
-def test_colors_are_told_apart(palettes, variant):
-    for image in IMAGES:
+def test_colors_are_told_apart(extractions, palettes, variant):
+    for image, extraction in extractions.items():
         colors = [hex_to_oklab(c) for c in palettes[(image, *variant)]]
         slots, brights = colors[1:7], colors[9:15]
-        assert np.linalg.norm(colors[1] - colors[2]) >= 0.10, image
-        assert min(np.linalg.norm(a - b) for a, b in combinations(slots, 2)) >= 0.05, (
-            image
-        )
+        # With no colour in the image and little strength the slots are grays, and
+        # six grays have no room for these two distances.
+        colorless = not _hues(snap_near_grays(extraction.colors))
+        if not (colorless and STRENGTHS[variant[2]] < 0.5):
+            distances = [np.linalg.norm(a - b) for a, b in combinations(slots, 2)]
+            assert np.linalg.norm(slots[0] - slots[1]) >= 0.10, image
+            assert min(distances) >= 0.05, image
         for color, bright in [
             *zip(slots, brights, strict=True),
             (colors[7], colors[15]),
@@ -101,9 +112,8 @@ def test_colors_are_told_apart(palettes, variant):
             assert np.linalg.norm(color - bright) >= 0.035, image
 
 
-@pytest.mark.parametrize("image", ["blocks", "gray"])
-def test_no_similar_colors(palettes, image):
-    similar = {v: validate_palette(palettes[(image, *v)]) for v in VARIANTS}
+def test_no_similar_colors(palettes):
+    similar = {v: validate_palette(palettes[("blocks", *v)]) for v in VARIANTS}
     assert not any(similar.values()), similar
 
 
@@ -111,12 +121,15 @@ def test_no_similar_colors(palettes, image):
 def test_slot_hues(extractions, palettes, variant):
     mood, _, strength = variant
     for image, extraction in extractions.items():
+        given = MoodRegistry.get(mood).transform(snap_near_grays(extraction.colors))
+        wallpaper = _hues(given)
+        if STRENGTHS[strength] == 0 and not wallpaper:
+            continue
         slots = _hues(hex_to_oklab(c) for c in palettes[(image, *variant)][1:7])
         assert len(slots) == 6, image
-        given = MoodRegistry.get(mood).transform(snap_near_grays(extraction.colors))
         if STRENGTHS[strength] == 1:
             assert max(_ansi_gaps(palettes[(image, *variant)])) <= 5, image
-        elif STRENGTHS[strength] == 0 and (wallpaper := _hues(given)):
+        elif STRENGTHS[strength] == 0:
             off = [min(_hue_gap(hue, w) for w in wallpaper) for hue in slots]
             assert max(off) <= 36, image
 
@@ -135,13 +148,35 @@ def test_more_strength_is_never_further_from_the_ansi_hues(
         assert off[2] - 2 <= off[1] <= off[0] + 2, (image, off)
 
 
-@pytest.mark.parametrize("variant", VARIANTS, ids=" ".join)
-def test_gray_image_gets_quiet_slots_and_stays_neutral(palettes, variant):
-    palette = palettes[("gray", *variant)]
-    assert _is_neutral(palette), palette
-    slots = _hues(hex_to_oklab(c) for c in palette[1:7])
-    assert min(_hue_gap(a, b) for a, b in combinations(slots, 2)) >= 25, palette
-    assert palette[14] != palette[15]
+@pytest.mark.parametrize(
+    ("mood", "mode"), list(product(MoodRegistry.list_names(), MODES))
+)
+def test_gray_image_gets_a_gray_palette_until_strength_adds_color(palettes, mood, mode):
+    gray, *colored = [palettes["gray", mood, mode, s] for s in STRENGTHS]
+    assert _all_gray(gray), gray
+    for palette in colored:
+        assert _is_neutral(palette), palette
+        hues = _hues(hex_to_oklab(c) for c in palette[1:7])
+        assert len(hues) == 6, palette
+        assert min(_hue_gap(a, b) for a, b in combinations(hues, 2)) >= 25, palette
+        assert not validate_palette(palette), palette
+
+
+@pytest.mark.parametrize(
+    ("mood", "mode"), list(product(MoodRegistry.list_names(), MODES))
+)
+def test_quiet_colors_fade_in_smoothly_on_a_gray_image(extractions, mood, mode):
+    for strength in (0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.75, 1):
+        palette = _palette(extractions["gray"], mood, mode, strength)
+        colors = [hex_to_oklab(c) for c in palette]
+        # Blue, red, magenta, green, cyan, yellow.
+        steps = np.diff([colors[slot][0] for slot in (4, 1, 5, 2, 6, 3)])
+        # At strength 0 only the lightness tells them apart.
+        assert min(steps) > (0.03 if strength == 0 else 0), (strength, palette)
+        to_color8 = [np.linalg.norm(colors[8] - slot) for slot in colors[1:7]]
+        assert min(to_color8) >= 0.035, (strength, palette)
+        contrasts = [contrast_ratio(c, palette[0]) for c in palette[1:7]]
+        assert min(contrasts) >= 4.4, (strength, palette)
 
 
 @pytest.mark.parametrize(
@@ -154,9 +189,13 @@ def test_nearly_uniform_image(darkest, lightest):
     noise = np.random.default_rng(0).integers(darkest, lightest + 1, (20, 20, 3))
     extraction = _extract_array(noise / 255, N_COLORS, random_state=42)
     for variant in VARIANTS:
-        palette = _palette(extraction, *variant)
+        mood, mode, strength = variant
+        palette = _palette(extraction, mood, mode, STRENGTHS[strength])
         assert len(palette) == 16, variant
         assert all(re.fullmatch("#[0-9a-f]{6}", c) for c in palette), variant
         assert contrast_ratio(palette[7], palette[0]) >= 6.9, variant
         if darkest == lightest:
             assert _is_neutral(palette), (variant, palette)
+            if STRENGTHS[strength] == 0:
+                assert _all_gray(palette), (variant, palette)
+                assert len(set(palette[1:7])) == 6, (variant, palette)

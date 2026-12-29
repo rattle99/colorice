@@ -14,7 +14,7 @@ from colorice.oklab import (
     srgb_to_oklab,
 )
 from colorice.palette import assign_ansi_roles, snap_near_grays
-from colorice.slots import match_slots
+from colorice.slots import Lch, Slots, finish_slots, match_slots
 
 
 def _make_diverse_colors() -> list[np.ndarray]:
@@ -100,7 +100,7 @@ def test_slots_take_the_colors_nearest_their_hues():
 def test_equal_hues_are_taken_in_the_order_given():
     """The second hue is nearer to red only in its last digits, which are noise."""
     first, second = oklab_from_lch(0.4, 0.1, 30 + 1e-9), oklab_from_lch(0.7, 0.1, 30)
-    red = match_slots([first, second], avoid=[], light=False)[0]
+    red = match_slots([first, second], avoid=[], light=False).colors[0]
     assert red.lightness == pytest.approx(0.4)
 
 
@@ -114,6 +114,38 @@ def test_copies_of_one_color_are_kept_apart(mean_lightness):
     assert np.linalg.norm(slots[0] - slots[1]) >= 0.10
     assert min(np.linalg.norm(a - b) for a, b in combinations(slots, 2)) >= 0.05
     assert max(_hue_gap(oklab_hue(c), 250) for c in slots) <= 36
+
+
+def test_copies_of_one_color_share_a_band_with_no_room():
+    """The contrast leaves about a third of the lightness that six copies need."""
+    background = oklab_from_lch(0.28, 0, 0)
+    copies = Slots([Lch(0.6, 0.1, 250)] * 6)
+    slots = finish_slots(copies, background, min_contrast=7.0, light=False)
+    assert np.diff(sorted(c[0] for c in slots)).min() >= 0.005
+
+
+def test_a_slot_with_its_limit_beyond_the_band_leaves_the_others_apart():
+    """So strong a red has the contrast only above the lightest end of the band."""
+    given = [
+        Lch(0.70, 0.322, 25.0),
+        Lch(0.6, 0.15, 145.0),
+        Lch(0.8, 0.15, 85.0),
+        Lch(0.5, 0.2, 265.0),
+        Lch(0.7, 0.3, 315.0),
+        Lch(0.7, 0.12, 200.0),
+    ]
+    background = oklab_from_lch(0.28, 0, 0)
+    with np.errstate(all="raise"):
+        slots = finish_slots(Slots(given), background, min_contrast=4.5, light=False)
+    assert np.isfinite(slots).all()
+    assert min(np.linalg.norm(a - b) for a, b in combinations(slots, 2)) >= 0.05
+
+
+def test_slots_clipped_to_one_end_keep_their_order():
+    given = Slots([Lch(0.99 - 0.01 * slot, 0.1, 250) for slot in range(6)])
+    background = oklab_from_lch(0.15, 0, 0)
+    slots = finish_slots(given, background, min_contrast=3.0, light=False)
+    assert max(np.diff([c[0] for c in slots])) < 0
 
 
 def test_slots_use_a_lower_min_contrast():

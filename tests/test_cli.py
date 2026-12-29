@@ -123,6 +123,22 @@ def test_auto_saves_and_reports_the_picked_mode(image, capsys):
     assert "dark" in err
 
 
+@pytest.mark.parametrize(
+    ("flags", "notes"),
+    [([], 1), (["--strength", "1"], 0), (["-q"], 0)],
+    ids=["strength 0", "strength 1", "quiet"],
+)
+def test_gray_wallpaper_gets_one_note(image_paths, capsys, flags, notes):
+    main([str(image_paths["gray"]), "--no-preview", "-o", "-", *flags])
+    err = capsys.readouterr().err
+    note = (
+        "  Note: this wallpaper has no color, so the palette is gray. "
+        "Use --strength to add color.\n"
+    )
+    assert err.count(note) == notes
+    assert "very similar" not in err
+
+
 def test_folder_run_avoids_saved_wallpaper(
     image, sample_scheme, tmp_path, monkeypatch, capsys
 ):

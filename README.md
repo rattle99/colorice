@@ -328,7 +328,7 @@ A flag on the command line has priority over `[defaults]`, and `[defaults]` has 
 
 1. **Extract** - colorice groups the pixels by color in the Oklab color space (KMeans). It also divides the image into regions (Felzenszwalb) and calculates the average color of each region. From these colors, colorice selects the colors that are the most different from each other. Thus a small region with a different color stays in the palette. colorice keeps the result for each image in a cache.
 2. **Mood transform** — adjusts chroma/lightness/hue per the selected mood (vibrant/muted/warm/cool).
-3. **Assign roles** - Each color slot (red, green, yellow, blue, magenta and cyan) takes the wallpaper color with the nearest hue. colorice then changes the lightness of these colors, and if necessary their hue, until they are different from each other. colorice also makes sure that the text and the colors have sufficient contrast with the background. A wallpaper with no color gets six quiet colors, and its background and text stay gray.
+3. **Assign roles** - Each color slot (red, green, yellow, blue, magenta and cyan) takes the wallpaper color with the nearest hue. colorice then changes the lightness of these colors, and if necessary their hue, until they are different from each other. colorice also makes sure that the text and the colors have sufficient contrast with the background. A wallpaper with no color gives a gray palette. A higher `--strength` adds six quiet colors.
 4. **Apply** — renders templates with the scheme and runs post-apply hooks.
 
 ## Troubleshooting

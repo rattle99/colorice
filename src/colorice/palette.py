@@ -9,12 +9,20 @@ import numpy as np
 from colorice.contrast import contrast_ratio, enforce_contrast, enforce_in_gamut
 from colorice.oklab import (
     gamut_clamp,
+    hex_to_rgb255,
     oklab_chroma,
     oklab_from_lch,
     oklab_hue,
     oklab_to_hex,
 )
-from colorice.slots import Lch, contrast_limit, finish_slots, match_slots, turn_hues
+from colorice.slots import (
+    FREE_DISTANCE,
+    Lch,
+    contrast_limit,
+    finish_slots,
+    match_slots,
+    turn_hues,
+)
 
 # A brighter image gets a lighter dark background: as the image's mean lightness
 # goes over the first range, the background's goes over the second in a straight
@@ -30,9 +38,8 @@ _NEAR_GRAY_CHROMA = 0.02
 # lightness would wash their color out.
 _AA_CONTRAST = 4.5
 
-# A lightness is free when it puts the color this far from every color placed
+# A lightness is free when it puts the color FREE_DISTANCE from every color placed
 # before it. The free one nearest the usual place is searched for in small steps.
-_FREE_DISTANCE = 0.045
 _SEARCH_STEP = 0.01
 # Keeps the last digit from deciding when a distance or a step fits exactly.
 _EPSILON = 1e-6
@@ -123,7 +130,7 @@ class _Placer:
         for step in sorted(range(-down, up + 1), key=abs):
             color = wanted._replace(lightness=start + step * _SEARCH_STEP).in_gamut()
             if contrast_ratio(oklab_to_hex(color), background) >= min_contrast and all(
-                np.linalg.norm(color - other) >= _FREE_DISTANCE - _EPSILON
+                np.linalg.norm(color - other) >= FREE_DISTANCE - _EPSILON
                 for other in self._placed
             ):
                 return color
@@ -212,6 +219,11 @@ ANSI_SLOT_NAMES = [
     "color14 (bright cyan)",
     "color15 (bright white)",
 ]
+
+
+def is_gray_palette(hex_colors: list[str]) -> bool:
+    """Whether every color has equal red, green and blue."""
+    return all(len(set(hex_to_rgb255(c))) == 1 for c in hex_colors)
 
 
 def validate_palette(hex_colors: list[str], min_distance: float = 0.04) -> list[str]:
