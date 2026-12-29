@@ -5,7 +5,7 @@ other color, each at a lightness where it can be told from those before it. A
 pinned color takes the place of the one that would be made.
 """
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 
 import numpy as np
 
@@ -41,11 +41,15 @@ _NEAR_GRAY_CHROMA = 0.02
 # WCAG AA for normal text. The color slots are not held to more, because the extra
 # lightness would wash their color out.
 _AA_CONTRAST = 4.5
-# How far the text may be under its target before pin_warnings names it.
-_TEXT_CONTRAST_TOLERANCE = 0.1
+# How far a contrast may be under its target before a warning names the color. A
+# warning shows one decimal, so a smaller lack could print as the target itself.
+_CONTRAST_TOLERANCE = 0.1
+# How much more contrast than their target the color slots need to have on offer. With
+# less, there is no room to give the six different lightnesses, and they come out alike.
+_SLOT_CONTRAST_ROOM = 0.5
 
-# The slots of the background and the text.
-_BACKGROUND, _TEXT = 0, 7
+# The slots of the background, the six colors, the text and the bright text.
+_BACKGROUND, _COLORS, _TEXT, _BRIGHT_TEXT = 0, range(1, 7), 7, 15
 
 # A lightness is free when it puts the color FREE_DISTANCE from every color placed
 # before it. The free one nearest the usual place is searched for in small steps.
@@ -238,21 +242,31 @@ ANSI_SLOT_NAMES = [
 ]
 
 
-def is_gray_palette(hex_colors: list[str]) -> bool:
-    """Whether every color has equal red, green and blue."""
-    return all(len(set(hex_to_rgb255(c))) == 1 for c in hex_colors)
+def is_gray_palette(hex_colors: list[str], pinned: Collection[int] = ()) -> bool:
+    """Whether each of color1 to color6 has equal red, green and blue.
+
+    A pinned one says nothing about the wallpaper, so it does not count. With all six
+    pinned the answer is no.
+    """
+    made = [hex_colors[slot] for slot in _COLORS if slot not in pinned]
+    return bool(made) and all(len(set(hex_to_rgb255(c))) == 1 for c in made)
 
 
-def validate_palette(hex_colors: list[str], min_distance: float = 0.04) -> list[str]:
+def validate_palette(
+    hex_colors: list[str], min_distance: float = 0.04, *, pinned: Collection[int] = ()
+) -> list[str]:
     """Check pairwise Oklab distance between all 16 colors.
 
-    Returns a list of warning strings for pairs that are too similar.
+    Returns a list of warning strings for pairs that are too similar. A pinned text
+    may leave no room beyond it for color15, so that pair is then left out.
     """
     labs = [hex_to_oklab(c) for c in hex_colors]
     warnings = []
 
     for i in range(len(labs)):
         for j in range(i + 1, len(labs)):
+            if (i, j) == (_TEXT, _BRIGHT_TEXT) and _TEXT in pinned:
+                continue
             dist = float(np.linalg.norm(labs[i] - labs[j]))
             if dist < min_distance:
                 warnings.append(
@@ -263,35 +277,46 @@ def validate_palette(hex_colors: list[str], min_distance: float = 0.04) -> list[
     return warnings
 
 
+def background_warning(pinned: Mapping[int, str], *, min_contrast: float) -> str | None:
+    """A warning when a pinned background leaves too little contrast for a palette.
+
+    pinned are the colors the user chose, by slot. A text among them needs nothing
+    from the background; one that colorice makes needs min_contrast.
+    """
+    background = pinned.get(_BACKGROUND)
+    if background is None:
+        return None
+    best = max(contrast_ratio(c, background) for c in ("#ffffff", "#000000"))
+    needed = min(min_contrast, _AA_CONTRAST) + _SLOT_CONTRAST_ROOM
+    if _TEXT not in pinned:
+        needed = max(needed, min_contrast - _CONTRAST_TOLERANCE)
+    if best >= needed:
+        return None
+    return (
+        f"  Warning: the pinned background {background} is neither dark nor light: "
+        f"no color has more than {best:.1f}:1 contrast with it. A darker or a "
+        "lighter background gives colors that are easier to tell apart."
+    )
+
+
 def pin_warnings(
-    hex_colors: list[str], pinned: Mapping[int, str], *, min_contrast: float
+    hex_colors: list[str], pinned: Collection[int], *, min_contrast: float
 ) -> list[str]:
     """A warning for each pinned color that is hard to read on the background.
 
-    hex_colors are the final 16 and pinned the ones of them the user chose, by
-    slot. A pinned background gets a warning when the text made for it is hard
-    to read.
+    hex_colors are the final 16 and pinned the slots of those the user chose. The
+    background itself is the subject of background_warning.
     """
-    background = hex_colors[_BACKGROUND]
-    contrasts = [contrast_ratio(color, background) for color in hex_colors]
     warnings = []
-    for slot in sorted(pinned.keys() - {_BACKGROUND}):
+    for slot in sorted(set(pinned) - {_BACKGROUND}):
         target = min_contrast if slot == _TEXT else min(min_contrast, _AA_CONTRAST)
-        if contrasts[slot] < target:
+        contrast = contrast_ratio(hex_colors[slot], hex_colors[_BACKGROUND])
+        if contrast < target - _CONTRAST_TOLERANCE:
             warnings.append(
                 f"  Warning: {ANSI_SLOT_NAMES[slot]} is pinned to {hex_colors[slot]}: "
-                f"contrast {contrasts[slot]:.1f}:1 with the background "
+                f"contrast {contrast:.1f}:1 with the background "
                 f"(target {target:.1f}:1)"
             )
-    if (
-        _BACKGROUND in pinned
-        and _TEXT not in pinned
-        and contrasts[_TEXT] < min_contrast - _TEXT_CONTRAST_TOLERANCE
-    ):
-        warnings.append(
-            f"  Warning: on the pinned background {background} the text has a "
-            f"contrast of {contrasts[_TEXT]:.1f}:1 (target {min_contrast:.1f}:1)"
-        )
     return warnings
 
 

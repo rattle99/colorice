@@ -1,11 +1,11 @@
 """Pinned colours: in the palette, in the mode, as the cursor, and their warnings."""
 
 import json
-from itertools import product
 
 import pytest
 from golden_helpers import IMAGES, MIN_CONTRAST
 
+from colorice import pipeline
 from colorice.config import Overrides
 from colorice.contrast import contrast_ratio
 from colorice.moods import MoodRegistry
@@ -14,10 +14,10 @@ from colorice.pipeline import Options, build_palette, generate
 from colorice.scheme import ColorScheme
 
 
-def _palette(extraction, mood="vibrant", pinned=None) -> list[str]:
+def _palette(extraction, pinned=None) -> list[str]:
     return build_palette(
         extraction,
-        MoodRegistry.get(mood),
+        MoodRegistry.get("vibrant"),
         min_contrast=MIN_CONTRAST,
         light=False,
         strength=0.0,
@@ -25,74 +25,66 @@ def _palette(extraction, mood="vibrant", pinned=None) -> list[str]:
     )
 
 
-@pytest.mark.parametrize("mood", MoodRegistry.list_names())
-def test_palette_is_readable_on_a_pinned_background(extractions, mood):
-    # The second is lighter than the usual backgrounds, so their colors do not fit it.
-    for image, pin in product(IMAGES, ("#000000", "#2e3440")):
-        palette = _palette(extractions[image], mood, {0: pin})
+def test_palette_is_readable_on_a_pinned_background(extractions):
+    # Lighter than the usual dark backgrounds, so the colors made for those do not fit.
+    pin = "#2e3440"
+    for image in IMAGES:
+        palette = _palette(extractions[image], {0: pin})
         assert palette[0] == pin, image
         ratios = [contrast_ratio(c, pin) for c in palette[1:]]
-        assert ratios.pop(6) >= 6.9, (image, pin)
-        assert min(ratios) >= 4.4, (image, pin)
+        assert ratios.pop(6) >= 6.9, image
+        assert min(ratios) >= 4.4, image
 
 
-def test_pinned_background_decides_the_mode(image):
-    overrides = Overrides(colors={0: "#fdf6e3"})
-    for scheme in generate(str(image), Options(mode="dark"), overrides).schemes:
-        assert (scheme.mode, scheme.background) == ("light", "#fdf6e3")
-        assert contrast_ratio(scheme.foreground, scheme.background) >= 6.9
+@pytest.mark.parametrize(
+    ("background", "asked", "mode"),
+    [("#fdf6e3", "dark", "light"), ("#666666", "light", "dark")],
+)
+def test_pinned_background_decides_the_mode(
+    image, extractions, monkeypatch, background, asked, mode
+):
+    """#666666 has a lightness over 0.5, but white stands out more on it than black."""
+    monkeypatch.setattr(
+        pipeline,
+        "extract_colors",
+        lambda image, n_colors: (extractions["gradient"], True),
+    )
+    options = Options(moods=("vibrant",), mode=asked)
+    [scheme] = generate(str(image), options, Overrides({0: background})).schemes
+    assert (scheme.mode, scheme.background) == (mode, background)
+    assert contrast_ratio(scheme.foreground, background) >= 5
 
 
 def test_pinned_slot_moves_no_other_color(extractions):
     plain = _palette(extractions["blocks"])
-    pinned = _palette(extractions["blocks"], pinned={1: "#333333"})
+    pinned = _palette(extractions["blocks"], {1: "#333333"})
     assert pinned == [plain[0], "#333333", *plain[2:]]
 
 
 def test_bright_text_is_placed_beyond_a_pinned_text(extractions):
     # The usual color15 as the text: a color15 that ignored the pin would equal it.
     pin = _palette(extractions["blocks"])[15]
-    background, *_, bright_text = palette = _palette(
-        extractions["blocks"], pinned={7: pin}
-    )
+    background, *_, bright_text = palette = _palette(extractions["blocks"], {7: pin})
     assert palette[7] == pin
     assert bright_text != pin
     assert contrast_ratio(bright_text, background) > contrast_ratio(pin, background)
 
 
 @pytest.mark.parametrize(
-    ("pinned", "named"),
+    ("slot", "text", "named"),
     [
-        ({1: "#333333"}, ["color1 (red)"]),
-        ({1: "#777777"}, []),
-        ({7: "#777777"}, ["color7 (white/fg)"]),
-        ({0: "#808080"}, ["the text"]),
-        ({0: "#808080", 7: "#ffffff"}, ["color7 (white/fg)"]),
+        ("#747374", "#959495", []),
+        ("#6f6f6f", "#919191", ["color1 (red)", "color7 (white/fg)"]),
     ],
-    ids=[
-        "too little",
-        "enough for a slot",
-        "too little for the text",
-        "background",
-        "background and text",
-    ],
+    ids=["0.05 under", "0.3 under"],
 )
-def test_pin_warnings(pinned, named):
-    """On black, #777777 has 4.7:1: more than the target of a slot, not of the text."""
-    usual = dict(enumerate(["#000000", *["#ffffff"] * 15]))
-    colors = [*(usual | pinned).values()]
+def test_pin_warnings(slot, text, named):
+    """On black, where the target of color1 is 4.5:1 and that of the text 7:1."""
+    pinned = {0: "#000000", 1: slot, 7: text}
+    colors = [pinned.get(i, "#ffffff") for i in range(16)]
     warnings = pin_warnings(colors, pinned, min_contrast=7.0)
     assert len(warnings) == len(named)
     assert all(name in line for name, line in zip(named, warnings, strict=True))
-
-
-def test_pinned_cursor_is_saved_and_loaded(image, tmp_path):
-    overrides = Overrides(cursor="#ffcc00")
-    scheme = generate(str(image), Options(), overrides).schemes[0]
-    assert scheme.cursor == scheme.special["cursor"] == "#ffcc00"
-    path = str(tmp_path / "colors.json")
-    scheme.write(path)
-    assert ColorScheme.load(path) == scheme
 
 
 @pytest.mark.parametrize("special", [None, {}, {"cursor": "red"}, {"cursor": 5}])

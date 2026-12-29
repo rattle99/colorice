@@ -324,14 +324,23 @@ def _run_image(
 def _report_palette(
     colors: list[str], pinned: Mapping[int, str], min_contrast: float
 ) -> None:
-    """Name the colors that are hard to tell apart, or say why all are gray.
+    """Name the colors that are hard to tell apart, or give the one reason for all.
 
-    Then name the pinned ones that are hard to read.
+    The reason is a pinned background with no room for readable colors, or a
+    wallpaper with no color. Then name the pinned colors that are hard to read.
     """
-    from colorice.palette import is_gray_palette, pin_warnings, validate_palette
+    from colorice.palette import (
+        background_warning,
+        is_gray_palette,
+        pin_warnings,
+        validate_palette,
+    )
 
     warnings = []
-    if is_gray_palette(colors):
+    no_room = background_warning(pinned, min_contrast=min_contrast)
+    if no_room is not None:
+        warnings.append(no_room)
+    elif is_gray_palette(colors, pinned):
         # 16 grays have little room between them, so many are always similar.
         status(
             "Note: this wallpaper has no color, so the palette is gray. "
@@ -339,7 +348,7 @@ def _report_palette(
             quiet=False,
         )
     else:
-        warnings += validate_palette(colors)
+        warnings += validate_palette(colors, pinned=pinned)
     warnings += pin_warnings(colors, pinned, min_contrast=min_contrast)
     for warning in warnings:
         print(warning, file=sys.stderr)

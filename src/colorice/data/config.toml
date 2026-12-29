@@ -21,7 +21,7 @@
 
 # [overrides] pins colors: they are the same for every wallpaper.
 # [overrides]
-# background = "#000000"         # also decides if the theme is dark or light
+# background = "#000000"         # if it is bright, the theme is light, else dark
 # cursor = "#ffcc00"             # other keys: foreground, color0 to color15
 
 # [variables] holds your own text, written {name} in any template or hook.

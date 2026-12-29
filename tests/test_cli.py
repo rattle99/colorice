@@ -53,6 +53,13 @@ def _write_config(text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
+def _palette_report(err: str) -> list[str]:
+    """The lines of a run's stderr that say how good the palette is."""
+    return [
+        line for line in err.splitlines() if line.startswith(("  Note", "  Warning"))
+    ]
+
+
 def _app_folder(name: str) -> Path:
     """Make an app's folder under the config home, as installing the app would."""
     folder = Path(config_home(), name)
@@ -361,14 +368,58 @@ def test_overrides_pin_an_image_run_and_leave_a_scheme_file(
     assert json.loads(capsys.readouterr().out) == sample_scheme.to_json()
 
 
-@pytest.mark.parametrize(("flags", "warnings"), [([], 1), (["-q"], 0)])
-def test_unreadable_pin_is_reported(image, capsys, flags, warnings):
-    _write_config('[overrides]\nbackground = "#000000"\ncolor1 = "#333333"\n')
-    main([str(image), "--no-preview", "-o", "-", "--mode", "auto", *flags])
+@pytest.mark.parametrize(
+    ("name", "pins", "named"),
+    [
+        ("gray", 'background = "#2e3440"', ["no color"]),
+        ("gray", 'color1 = "#550000"', ["no color", "color1 (red) is pinned"]),
+        (
+            "blocks",
+            'background = "#666666"\ncolor1 = "#ff0000"',
+            ["the pinned background #666666", "color1 (red) is pinned"],
+        ),
+        ("blocks", 'foreground = "#ffffff"', []),
+    ],
+    ids=[
+        "gray wallpaper",
+        "gray wallpaper, unreadable slot",
+        "middle background, unreadable slot",
+        "no room for color15",
+    ],
+)
+def test_report_on_pinned_colors(image_paths, capsys, name, pins, named):
+    """The lines that help, in this order, and none about similar colors."""
+    _write_config(f"[overrides]\n{pins}\n")
+    main([str(image_paths[name]), "--no-preview", "-o", "-", "--mode", "auto"])
     err = capsys.readouterr().err
-    assert err.count("color1 (red) is pinned to #333333") == warnings
-    # The pinned background decided the mode, not the image.
-    assert "Picked" not in err
+    report = _palette_report(err)
+    assert len(report) == len(named)
+    assert all(text in line for text, line in zip(named, report, strict=True))
+    # A pinned background decides the mode, not the image.
+    assert ("Picked" in err) is ("background" not in pins)
+
+
+@pytest.mark.parametrize(
+    ("pins", "min_contrast", "no_room"),
+    [
+        ('background = "#cb4b16"', "4.5", True),
+        ('background = "#cb4b16"\nforeground = "#ffffff"', "7.0", True),
+        ('background = "#666666"', "4.5", False),
+        ('background = "#666666"\nforeground = "#ffffff"', "7.0", False),
+    ],
+    ids=["no room", "no room, pinned text", "room", "room, pinned text"],
+)
+def test_pinned_background_with_no_room(
+    image_paths, capsys, pins, min_contrast, no_room
+):
+    """The text is no sign of it: at 4.5 it has its target, and it can be pinned."""
+    _write_config(f"[overrides]\n{pins}\n")
+    flags = ["--no-preview", "-o", "-", "--min-contrast", min_contrast]
+    main([str(image_paths["blocks"]), *flags])
+    report = _palette_report(capsys.readouterr().err)
+    assert ("the pinned background" in report[0]) is no_room
+    assert any("very similar" in line for line in report) is not no_room
+    assert not any("no color," in line for line in report)
 
 
 @pytest.mark.parametrize(

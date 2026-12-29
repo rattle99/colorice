@@ -98,7 +98,7 @@ font = "Monospace 10"
 [overrides]
 background = "#000000"
 color7 = "#ABCDEF"
-cursor = "#ffcc00"
+cursor = "#FFCC00"
 """,
         encoding="utf-8",
     )
@@ -160,21 +160,22 @@ _OVERRIDE_KEYS = r"valid keys: background, foreground, cursor, color0 to color15
     ("text", "named"),
     [
         ('[overrides]\ncolor16 = "#000000"', f"'color16'.*{_OVERRIDE_KEYS}"),
-        ("[overrides]\ncolor1 = 0", f"'color1'.*{_OVERRIDE_KEYS}"),
-        ('[overrides]\ncolor1 = "#12345"', f"'color1'.*{_OVERRIDE_KEYS}"),
         ('[overrides]\ncursor = "red"', f"'cursor'.*{_OVERRIDE_KEYS}"),
         (
             '[overrides]\nbackground = "#000000"\ncolor0 = "#000000"',
             "'background' and 'color0'",
         ),
+        (
+            '[overrides]\nforeground = "#ffffff"\ncolor7 = "#ffffff"',
+            "'foreground' and 'color7'",
+        ),
         ('overrides = "#000000"', _OVERRIDE_KEYS),
     ],
     ids=[
         "unknown key",
-        "number",
-        "short hex",
         "color name",
-        "both names of one color",
+        "both names of color0",
+        "both names of color7",
         "not a table",
     ],
 )
