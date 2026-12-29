@@ -73,6 +73,20 @@ def extractions(image_paths: dict[str, Path]) -> dict:
     return {name: extract_image(path) for name, path in image_paths.items()}
 
 
+@pytest.fixture(scope="session")
+def golden(request: pytest.FixtureRequest) -> dict[str, dict]:
+    """The stored snapshot, rewritten first when --update-golden is given."""
+    from golden_helpers import SNAPSHOT, read_snapshot, write_snapshot
+
+    if request.config.getoption("--update-golden"):
+        write_snapshot(request.getfixturevalue("extractions"))
+    if not SNAPSHOT.exists():
+        pytest.fail(
+            f"{SNAPSHOT} is missing; run pytest with --update-golden", pytrace=False
+        )
+    return read_snapshot()
+
+
 @pytest.fixture
 def image(image_paths: dict[str, Path]) -> Path:
     """A generated gradient image."""

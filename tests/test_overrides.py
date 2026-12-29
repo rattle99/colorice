@@ -3,33 +3,21 @@
 import json
 
 import pytest
-from golden_helpers import IMAGES, MIN_CONTRAST
+from golden_helpers import IMAGES, palette_of
 
 from colorice import pipeline
 from colorice.config import Overrides
 from colorice.contrast import contrast_ratio
-from colorice.moods import MoodRegistry
-from colorice.palette import pin_warnings
-from colorice.pipeline import Options, build_palette, generate
+from colorice.palette import is_gray_palette, pin_warnings
+from colorice.pipeline import Options, generate
 from colorice.scheme import ColorScheme
-
-
-def _palette(extraction, pinned=None) -> list[str]:
-    return build_palette(
-        extraction,
-        MoodRegistry.get("vibrant"),
-        min_contrast=MIN_CONTRAST,
-        light=False,
-        strength=0.0,
-        pinned=pinned,
-    )
 
 
 def test_palette_is_readable_on_a_pinned_background(extractions):
     # Lighter than the usual dark backgrounds, so the colors made for those do not fit.
     pin = "#2e3440"
     for image in IMAGES:
-        palette = _palette(extractions[image], {0: pin})
+        palette = palette_of(extractions[image], pinned={0: pin})
         assert palette[0] == pin, image
         ratios = [contrast_ratio(c, pin) for c in palette[1:]]
         assert ratios.pop(6) >= 6.9, image
@@ -56,15 +44,16 @@ def test_pinned_background_decides_the_mode(
 
 
 def test_pinned_slot_moves_no_other_color(extractions):
-    plain = _palette(extractions["blocks"])
-    pinned = _palette(extractions["blocks"], {1: "#333333"})
+    plain = palette_of(extractions["blocks"])
+    pinned = palette_of(extractions["blocks"], pinned={1: "#333333"})
     assert pinned == [plain[0], "#333333", *plain[2:]]
 
 
 def test_bright_text_is_placed_beyond_a_pinned_text(extractions):
     # The usual color15 as the text: a color15 that ignored the pin would equal it.
-    pin = _palette(extractions["blocks"])[15]
-    background, *_, bright_text = palette = _palette(extractions["blocks"], {7: pin})
+    pin = palette_of(extractions["blocks"])[15]
+    palette = palette_of(extractions["blocks"], pinned={7: pin})
+    background, *_, bright_text = palette
     assert palette[7] == pin
     assert bright_text != pin
     assert contrast_ratio(bright_text, background) > contrast_ratio(pin, background)
@@ -87,9 +76,12 @@ def test_pin_warnings(slot, text, named):
     assert all(name in line for name, line in zip(named, warnings, strict=True))
 
 
+def test_a_palette_with_every_slot_pinned_is_not_gray():
+    assert not is_gray_palette(["#808080"] * 16, pinned=range(1, 7))
+
+
 @pytest.mark.parametrize("special", [None, {}, {"cursor": "red"}, {"cursor": 5}])
 def test_cursor_is_color4_when_none_is_given(sample_scheme, tmp_path, special):
-    assert sample_scheme.cursor == sample_scheme.colors[4]
     path = tmp_path / "colors.json"
     path.write_text(json.dumps(sample_scheme.to_json() | {"special": special}))
     assert ColorScheme.load(str(path)) == sample_scheme

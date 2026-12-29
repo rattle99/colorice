@@ -5,27 +5,17 @@ colours built from it for every mood, mode and strength. Rewrite it with:
 pytest --update-golden
 """
 
-import json
-from collections.abc import Iterable
-from itertools import product
-from pathlib import Path
-
 import numpy as np
 import pytest
-from golden_helpers import IMAGES, MIN_CONTRAST, MODES, STRENGTHS
-
-from colorice.extraction import Extraction, _load_image
-from colorice.moods import MoodRegistry
-from colorice.oklab import srgb_to_oklab
-from colorice.pipeline import build_palette
-
-SNAPSHOT = Path(__file__).parent / "golden" / "palettes.json"
-MOODS = MoodRegistry.list_names()
+from golden_helpers import IMAGES, STRENGTHS, VARIANTS, image_pixels, palette_of
 
 # A last-digit floating-point difference between platforms can move a channel
-# across a rounding edge. It moves no palette further: checked by moving the
-# results of cbrt, arctan2, cos, sin, sqrt and the sRGB power, except exact zeros,
-# one unit in the last place.
+# across a rounding edge: one step. For one stored palette (dark, vibrant, light,
+# strength 0.5) one step more in color6 would change the margin the slots are
+# spread with, and so move other colours by up to 5 steps. That value is 0.81 of a
+# step from its rounding edge, so a last digit does not reach it. Checked for every
+# palette by moving the results of cbrt, arctan2, cos, sin, sqrt and the sRGB power,
+# except exact zeros, one unit in the last place.
 MAX_CHANNEL_STEP = 1
 # Oklab distance a stable extraction may move.
 STABLE_DISTANCE = 0.02
@@ -54,58 +44,6 @@ _STABLE_EXTRACTIONS = [
 ]
 
 
-def _key(*parts: str) -> str:
-    return " ".join(parts)
-
-
-def _rounded(values: Iterable[float]) -> list[float]:
-    # Adding 0.0 turns -0.0 into 0.0, whose sign would still flip the hue of a gray.
-    return [round(float(v), 6) + 0.0 for v in values]
-
-
-def _stored(extraction: Extraction) -> dict:
-    """The extraction as JSON values with rounded numbers."""
-    [mean_lightness] = _rounded([extraction.mean_lightness])
-    return {
-        "colors": [_rounded(c) for c in extraction.colors],
-        "shares": _rounded(extraction.shares),
-        "mean_lightness": mean_lightness,
-    }
-
-
-def _palette(stored: dict, mood: str, mode: str, strength: str) -> list[str]:
-    """The palette built from an extraction in the form of _stored."""
-    colors = [np.array(c) for c in stored["colors"]]
-    return build_palette(
-        Extraction(**(stored | {"colors": colors})),
-        MoodRegistry.get(mood),
-        min_contrast=MIN_CONTRAST,
-        light=MODES[mode],
-        strength=STRENGTHS[strength],
-    )
-
-
-def _build_snapshot(extractions: dict[str, Extraction]) -> dict[str, dict]:
-    """Every image's rounded extraction and the palettes built from it."""
-    extracted, palettes = {}, {}
-    for image, extraction in extractions.items():
-        extracted[image] = stored = _stored(extraction)
-        for variant in product(MOODS, MODES, STRENGTHS):
-            palettes[_key(image, *variant)] = _palette(stored, *variant)
-    return {"extracted": extracted, "palettes": palettes}
-
-
-def _format(snapshot: dict[str, dict]) -> str:
-    """JSON with one entry per line, so a changed palette is a one-line diff."""
-    groups = []
-    for group, entries in snapshot.items():
-        rows = ",\n".join(
-            f"    {json.dumps(k)}: {json.dumps(v)}" for k, v in entries.items()
-        )
-        groups.append(f"  {json.dumps(group)}: {{\n{rows}\n  }}")
-    return "{\n" + ",\n".join(groups) + "\n}\n"
-
-
 def _channel_step(a: str, b: str) -> int:
     """Largest difference between two '#rrggbb' colours in one 8-bit channel."""
     return max(abs(int(a[i : i + 2], 16) - int(b[i : i + 2], 16)) for i in (1, 3, 5))
@@ -116,26 +54,13 @@ def _nearest(colors: np.ndarray, targets: np.ndarray) -> np.ndarray:
     return np.linalg.norm(colors[:, None] - targets[None], axis=2).min(axis=1)
 
 
-@pytest.fixture(scope="session")
-def golden(request: pytest.FixtureRequest, extractions: dict[str, Extraction]) -> dict:
-    """The stored snapshot, rewritten first when --update-golden is given."""
-    if request.config.getoption("--update-golden"):
-        SNAPSHOT.parent.mkdir(exist_ok=True)
-        SNAPSHOT.write_text(_format(_build_snapshot(extractions)), encoding="utf-8")
-    if not SNAPSHOT.exists():
-        pytest.fail(
-            f"{SNAPSHOT} is missing; run pytest with --update-golden", pytrace=False
-        )
-    return json.loads(SNAPSHOT.read_text(encoding="utf-8"))
-
-
 @pytest.mark.parametrize(
     ("image", "mood", "mode", "strength"),
-    list(product(IMAGES, MOODS, MODES, STRENGTHS)),
+    [(image, *variant) for image in IMAGES for variant in VARIANTS],
 )
 def test_palette_matches_snapshot(golden, image, mood, mode, strength):
-    stored = golden["palettes"][_key(image, mood, mode, strength)]
-    got = _palette(golden["extracted"][image], mood, mode, strength)
+    stored = golden["palettes"][image, mood, mode, strength]
+    got = palette_of(golden["extracted"][image], mood, mode, STRENGTHS[strength])
     off = [
         f"slot {slot}: stored {s}, got {g}"
         for slot, (s, g) in enumerate(zip(stored, got, strict=True))
@@ -149,7 +74,7 @@ def test_palette_matches_snapshot(golden, image, mood, mode, strength):
 @pytest.mark.parametrize("image", _STABLE_EXTRACTIONS)
 def test_stable_extraction_matches_snapshot(golden, extractions, image):
     got = np.array(extractions[image].colors)
-    stored = np.array(golden["extracted"][image]["colors"])
+    stored = np.array(golden["extracted"][image].colors)
     assert len(got) == len(stored)
     moved = max(_nearest(got, stored).max(), _nearest(stored, got).max())
     assert moved <= STABLE_DISTANCE, f"{image}: moved {moved:.3f}"
@@ -158,8 +83,8 @@ def test_stable_extraction_matches_snapshot(golden, extractions, image):
 @pytest.mark.parametrize("image", _UNSTABLE_EXTRACTIONS)
 def test_unstable_extraction_stays_on_image(golden, image_paths, extractions, image):
     got = np.array(extractions[image].colors)
-    assert len(got) == len(golden["extracted"][image]["colors"])
+    assert len(got) == len(golden["extracted"][image].colors)
     # Every unstable image spreads over lightness, so that is the range checked.
-    pixels = srgb_to_oklab(_load_image(str(image_paths[image]))).reshape(-1, 3)
+    pixels = image_pixels(image_paths[image])
     assert _nearest(got, pixels).max() <= PIXEL_DISTANCE
     assert np.ptp(got[:, 0]) >= SPAN_FRACTION * np.ptp(pixels[:, 0])

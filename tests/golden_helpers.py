@@ -1,17 +1,23 @@
-"""Generated test images and their extraction, shared by tests and review tools.
+"""Generated test images, their palettes and the stored snapshot of both.
+
+Shared by tests and review tools.
 
 The images use only integer steps and correctly rounded arithmetic (+ - * / and
 sqrt), so every platform writes the same pixels.
 """
 
-from collections.abc import Callable
+import json
+from collections.abc import Callable, Iterable, Mapping
+from itertools import product
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
-from colorice.extraction import Extraction, extract
-from colorice.pipeline import Options
+from colorice.extraction import Extraction, _load_image, extract
+from colorice.moods import MoodRegistry
+from colorice.oklab import srgb_to_oklab
+from colorice.pipeline import Options, build_palette
 
 WIDTH, HEIGHT = 640, 360
 # The built-in run settings.
@@ -138,10 +144,94 @@ def extract_image(path: Path) -> Extraction:
     return extract(str(path), n_colors=N_COLORS)
 
 
+def image_pixels(path: Path) -> np.ndarray:
+    """The (N, 3) Oklab pixels the extraction of the image at path works on."""
+    return srgb_to_oklab(_load_image(str(path)).reshape(-1, 3))
+
+
 # Modes and strengths by name, as build_palette's light and strength arguments.
-MODES: dict[str, bool] = {"dark": False, "light": True}
+LIGHT_BY_MODE: dict[str, bool] = {"dark": False, "light": True}
 STRENGTHS: dict[str, float] = {
     "strength 0": 0.0,
     "strength 0.5": 0.5,
     "strength 1": 1.0,
 }
+# The names of every mood, mode and strength an image has a stored palette for.
+VARIANTS = list(product(MoodRegistry.list_names(), LIGHT_BY_MODE, STRENGTHS))
+
+
+def palette_of(
+    extraction: Extraction,
+    mood: str = "vibrant",
+    mode: str = "dark",
+    strength: float = 0.0,
+    pinned: Mapping[int, str] | None = None,
+) -> list[str]:
+    """The palette of an extraction with the built-in settings, but for those given."""
+    return build_palette(
+        extraction,
+        MoodRegistry.get(mood),
+        min_contrast=MIN_CONTRAST,
+        light=LIGHT_BY_MODE[mode],
+        strength=strength,
+        pinned=pinned,
+    )
+
+
+SNAPSHOT = Path(__file__).parent / "golden" / "palettes.json"
+
+
+def read_snapshot() -> dict[str, dict]:
+    """Each image's stored Extraction, and the palettes by image and variant names."""
+    stored = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    return {
+        "extracted": {k: _from_stored(v) for k, v in stored["extracted"].items()},
+        # Only the last name of a key, the strength, has a space in it.
+        "palettes": {tuple(k.split(" ", 3)): v for k, v in stored["palettes"].items()},
+    }
+
+
+def write_snapshot(extractions: dict[str, Extraction]) -> None:
+    """Store every image's rounded extraction and the palettes built from it."""
+    extracted, palettes = {}, {}
+    for image, extraction in extractions.items():
+        extracted[image] = _stored(extraction)
+        rounded = _from_stored(extracted[image])
+        for mood, mode, strength in VARIANTS:
+            palettes[f"{image} {mood} {mode} {strength}"] = palette_of(
+                rounded, mood, mode, STRENGTHS[strength]
+            )
+    SNAPSHOT.parent.mkdir(exist_ok=True)
+    text = _format({"extracted": extracted, "palettes": palettes})
+    SNAPSHOT.write_text(text, encoding="utf-8")
+
+
+def _rounded(values: Iterable[float]) -> list[float]:
+    # Adding 0.0 turns -0.0 into 0.0, whose sign would still flip the hue of a gray.
+    return [round(float(v), 6) + 0.0 for v in values]
+
+
+def _stored(extraction: Extraction) -> dict:
+    """The extraction as JSON values with rounded numbers."""
+    [mean_lightness] = _rounded([extraction.mean_lightness])
+    return {
+        "colors": [_rounded(c) for c in extraction.colors],
+        "shares": _rounded(extraction.shares),
+        "mean_lightness": mean_lightness,
+    }
+
+
+def _from_stored(stored: dict) -> Extraction:
+    """The extraction from the JSON values of _stored."""
+    return Extraction(**(stored | {"colors": [np.array(c) for c in stored["colors"]]}))
+
+
+def _format(snapshot: dict[str, dict]) -> str:
+    """JSON with one entry per line, so a changed palette is a one-line diff."""
+    groups = []
+    for group, entries in snapshot.items():
+        rows = ",\n".join(
+            f"    {json.dumps(k)}: {json.dumps(v)}" for k, v in entries.items()
+        )
+        groups.append(f"  {json.dumps(group)}: {{\n{rows}\n  }}")
+    return "{\n" + ",\n".join(groups) + "\n}\n"

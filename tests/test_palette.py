@@ -19,51 +19,6 @@ from colorice.palette import assign_ansi_roles, snap_near_grays
 from colorice.slots import Slots, finish_slots, match_slots
 
 
-def _make_diverse_colors() -> list[np.ndarray]:
-    """Create a diverse set of test colors."""
-    srgb = np.array(
-        [
-            [0.9, 0.1, 0.1],  # red
-            [0.1, 0.8, 0.1],  # green
-            [0.9, 0.9, 0.1],  # yellow
-            [0.1, 0.2, 0.9],  # blue
-            [0.8, 0.1, 0.8],  # magenta
-            [0.1, 0.8, 0.8],  # cyan
-            [0.05, 0.05, 0.05],  # dark
-            [0.95, 0.95, 0.95],  # light
-        ]
-    )
-    return list(srgb_to_oklab(srgb))
-
-
-def test_assigns_16_colors():
-    """Should return exactly 16 hex colors."""
-    colors = _make_diverse_colors()
-    palette = assign_ansi_roles(colors, mean_lightness=0.5)
-    assert len(palette) == 16
-    assert all(c.startswith("#") and len(c) == 7 for c in palette)
-
-
-def test_foreground_contrast():
-    """Foreground (color7) should have good contrast against background (color0)."""
-    colors = _make_diverse_colors()
-    palette = assign_ansi_roles(colors, mean_lightness=0.5, min_contrast=7.0)
-    ratio = contrast_ratio(palette[7], palette[0])
-    assert ratio >= 6.5, f"fg/bg contrast was {ratio}"
-
-
-def test_light_theme():
-    """Light theme should have light background and dark foreground."""
-    colors = _make_diverse_colors()
-    palette = assign_ansi_roles(colors, mean_lightness=0.5, light=True)
-    # Background should be lighter than foreground
-    from colorice.contrast import relative_luminance
-
-    bg_lum = relative_luminance(palette[0])
-    fg_lum = relative_luminance(palette[7])
-    assert bg_lum > fg_lum, "Light theme bg should be lighter than fg"
-
-
 @pytest.mark.parametrize(
     ("mean_lightness", "expected"),
     [(0.05, 0.15), (0.20, 0.15), (0.50, 0.215), (0.80, 0.28), (0.95, 0.28)],
@@ -88,9 +43,9 @@ def test_near_grays_become_gray():
 
 def test_a_color_in_gamut_is_shared_and_cannot_be_written():
     color = Lch(0.6, 0.3, 25.0).in_gamut()
+    assert Lch(0.6, 0.3, 25.0).in_gamut() is color
     with pytest.raises(ValueError):
         color[0] = 0.0
-    np.testing.assert_array_equal(color, Lch(0.6, 0.3, 25.0).in_gamut())
 
 
 def test_slots_take_the_colors_nearest_their_hues():

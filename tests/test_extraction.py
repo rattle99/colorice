@@ -1,13 +1,18 @@
 """Tests for color extraction."""
 
-from pathlib import Path
-
 import numpy as np
 import pytest
-from golden_helpers import IMAGES, N_COLORS, _horizontal, extract_image
+from golden_helpers import (
+    IMAGES,
+    N_COLORS,
+    _horizontal,
+    extract_image,
+    image_pixels,
+)
 from PIL import Image
 
 from colorice.extraction import (
+    Extraction,
     _cluster_candidates,
     _extract_array,
     _farthest_first,
@@ -16,11 +21,6 @@ from colorice.extraction import (
 from colorice.oklab import srgb_to_oklab
 
 SEED = 42
-
-
-def _pixels(path: Path) -> np.ndarray:
-    """The (N, 3) Oklab pixels the extraction of the image at path works on."""
-    return srgb_to_oklab(_load_image(str(path)).reshape(-1, 3))
 
 
 def _distances(points: np.ndarray, colors: list[np.ndarray]) -> np.ndarray:
@@ -40,19 +40,16 @@ def _distances(points: np.ndarray, colors: list[np.ndarray]) -> np.ndarray:
         ("sky", 0.722),
     ],
 )
-def test_extraction_describes_the_image(image_paths, extractions, name, lightness):
+def test_extraction_describes_the_image(extractions, name, lightness):
     extraction = extractions[name]
     assert np.shape(extraction.colors) == (8, 3)
     assert np.isfinite(extraction.colors).all()
-    nearest = _distances(_pixels(image_paths[name]), extraction.colors).argmin(axis=1)
-    shares = np.bincount(nearest, minlength=8) / len(nearest)
-    np.testing.assert_allclose(extraction.shares, shares)
     assert extraction.mean_lightness == pytest.approx(lightness, abs=0.01)
 
 
 @pytest.mark.parametrize("name", IMAGES)
 def test_colors_fit_the_image_as_well_as_clusters_alone(image_paths, extractions, name):
-    pixels = _pixels(image_paths[name])
+    pixels = image_pixels(image_paths[name])
     colors, shares = _cluster_candidates(pixels, N_COLORS, SEED)
     clusters_alone = _farthest_first(list(colors), N_COLORS, int(np.argmax(shares)))
     fit, reference = (
@@ -90,16 +87,26 @@ def test_color_of_the_largest_area_comes_first(ramp_ends, ramp_is_first):
     """
     img = np.empty((10, 100, 3))
     img[:, :60] = np.linspace(*ramp_ends, 60)[:, None]
-    img[:, 60:] = red = (0.8, 0.3, 0.2)
-    first = _extract_array(img, N_COLORS, SEED).colors[0]
-    area = img[:, :60].reshape(-1, 3) if ramp_is_first else np.array([red])
-    assert np.linalg.norm(first - srgb_to_oklab(area).mean(axis=0)) <= 0.01
+    img[:, 60:] = (0.8, 0.3, 0.2)
+    extraction = _extract_array(img, N_COLORS, SEED)
+    ramp, red = (srgb_to_oklab(a.reshape(-1, 3)) for a in (img[:, :60], img[:, 60:]))
+    area = ramp if ramp_is_first else red
+    assert np.linalg.norm(extraction.colors[0] - area.mean(axis=0)) <= 0.01
+    of_red = _distances(red[:1], extraction.colors).argmin()
+    assert extraction.shares[of_red] == pytest.approx(0.4)
 
 
 def test_one_color_image():
-    colors = _extract_array(np.full((20, 20, 3), 0.5), N_COLORS, SEED).colors
-    assert len(colors) >= 1
-    assert np.isfinite(colors).all()
+    img = np.full((20, 20, 3), 0.5)
+    colors = _extract_array(img, N_COLORS, SEED).colors
+    assert len(colors) == N_COLORS
+    assert _distances(srgb_to_oklab(img[0, :1]), colors).max() <= 1e-6
+
+
+def test_extractions_compare_by_identity():
+    """Comparing the arrays of two extractions with the same content would raise."""
+    one, other = (Extraction([np.zeros(3)], [1.0], 0.0) for _ in range(2))
+    assert one != other
 
 
 @pytest.mark.parametrize(

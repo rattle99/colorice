@@ -94,6 +94,9 @@ def test_segment_is_accepted_and_does_nothing(image, capsys):
     plain = capsys.readouterr().out
     main([str(image), "-q", "-o", "-", "--segment"])
     assert capsys.readouterr().out == plain
+
+
+def test_help_leaves_out_the_old_options(capsys):
     assert _exit_code(["--help"]) == 0
     help_text = capsys.readouterr().out
     assert "--segment" not in help_text
@@ -371,8 +374,8 @@ def test_overrides_pin_an_image_run_and_leave_a_scheme_file(
 @pytest.mark.parametrize(
     ("name", "pins", "named"),
     [
-        ("gray", 'background = "#2e3440"', ["no color"]),
-        ("gray", 'color1 = "#550000"', ["no color", "color1 (red) is pinned"]),
+        ("gray", 'background = "#2e3440"', ["no color, so"]),
+        ("gray", 'color1 = "#550000"', ["no color, so", "color1 (red) is pinned"]),
         (
             "blocks",
             'background = "#666666"\ncolor1 = "#ff0000"',
