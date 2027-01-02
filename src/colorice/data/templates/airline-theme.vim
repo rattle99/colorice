@@ -14,10 +14,10 @@ let s:replace  = "{color1}"
 let s:command  = "{color3}"
 let s:terminal = "{color6}"
 let s:white    = "{color7}"
-let s:mid_bg   = "{color8.darken_25}"
-let s:mid_fg   = "{color8.darken_15}"
+let s:mid_bg   = "{color8.toward_25}"
+let s:mid_fg   = "{color8.toward_15}"
 let s:dark_bg  = "{background.darken_5}"
-let s:line_bg  = "{background.lighten_8}"
+let s:line_bg  = "{background.away_8}"
 
 " Normal mode — accent (blue/purple)
 let s:N1 = [s:bg,    s:accent,  0, 0]

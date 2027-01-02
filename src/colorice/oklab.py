@@ -7,7 +7,14 @@ clustering and palette generation.
 Reference: https://bottosson.github.io/posts/oklab/
 """
 
+from functools import lru_cache
+from typing import NamedTuple
+
 import numpy as np
+
+# How many colors inside the gamut are remembered. The search for one is slow, and when
+# the color slots have little room the same few are asked for thousands of times.
+_REMEMBERED_COLORS = 1024
 
 
 def srgb_to_linear(srgb: np.ndarray) -> np.ndarray:
@@ -174,3 +181,32 @@ def gamut_clamp(lab: np.ndarray) -> np.ndarray:
             hi = mid
 
     return result
+
+
+def shortest_hue_shift(h: float, target: float) -> float:
+    """Compute the shortest signed rotation from h toward target on [0,360)."""
+    diff = (target - h + 180) % 360 - 180
+    return diff
+
+
+class Lch(NamedTuple):
+    """Oklab lightness, chroma and hue in degrees; not always inside the sRGB gamut."""
+
+    lightness: float
+    chroma: float
+    hue: float
+
+    @classmethod
+    def of(cls, color: np.ndarray) -> "Lch":
+        return cls(float(color[0]), oklab_chroma(color), oklab_hue(color))
+
+    def in_gamut(self) -> np.ndarray:
+        return _clamped(*self)
+
+
+@lru_cache(maxsize=_REMEMBERED_COLORS)
+def _clamped(lightness: float, chroma: float, hue: float) -> np.ndarray:
+    color = gamut_clamp(oklab_from_lch(lightness, chroma, hue))
+    # Every caller gets this same array: a write would change it for all of them.
+    color.setflags(write=False)
+    return color

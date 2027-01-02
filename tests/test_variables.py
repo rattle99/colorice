@@ -1,6 +1,11 @@
 """Tests for template variable resolution."""
 
+from dataclasses import replace
+
+import pytest
+
 from colorice.oklab import hex_to_oklab, oklab_chroma, oklab_lightness
+from colorice.templates.pywal_compat import render
 from colorice.templates.variables import (
     _compute_manipulation,
     _format_modifiers,
@@ -136,3 +141,17 @@ def test_chained_manipulation_order_matters(sample_scheme):
     # Both keys should resolve to valid hex colors
     assert a.startswith("#") and len(a) == 7
     assert b.startswith("#") and len(b) == 7
+
+
+@pytest.mark.parametrize(
+    ("mode", "away", "toward"),
+    [("dark", "lighten", "darken"), ("light", "darken", "lighten")],
+)
+def test_mode_away_and_toward_follow_the_scheme(sample_scheme, mode, away, toward):
+    """Each is lighten_N or darken_N, alone, in a chain and with modifiers."""
+    scheme = replace(sample_scheme, mode=mode)
+    assert render(scheme, "{mode} {mode.strip}") == mode + " {mode.strip}"
+    text = "{background.STEP_8} {color4.saturate_5.STEP_8.rgb} {color4.STEP_8.alpha_50}"
+    for step, same in (("away", away), ("toward", toward)):
+        got, expected = (render(scheme, text.replace("STEP", s)) for s in (step, same))
+        assert got == expected, step

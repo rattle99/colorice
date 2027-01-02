@@ -1,9 +1,15 @@
 """Tests for WCAG contrast ratio calculation."""
 
+import numpy as np
 import pytest
 
-from colorice.contrast import contrast_ratio, enforce_contrast, relative_luminance
-from colorice.oklab import hex_to_oklab, oklab_from_lch, oklab_to_hex
+from colorice.contrast import (
+    contrast_ratio,
+    enforce_contrast,
+    enforce_in_gamut,
+    relative_luminance,
+)
+from colorice.oklab import gamut_clamp, hex_to_oklab, oklab_from_lch, oklab_to_hex
 
 
 def test_black_white_contrast():
@@ -57,9 +63,19 @@ def test_enforce_contrast_preserves_good_contrast():
 
 
 @pytest.mark.parametrize(
-    ("bg", "expected"), [("#333333", "#ffffff"), ("#cccccc", "#000000")]
+    ("bg", "expected"),
+    [("#333333", "#ffffff"), ("#4169e1", "#ffffff"), ("#cccccc", "#000000")],
 )
 def test_enforce_contrast_falls_back_to_white_or_black(bg, expected):
     """An unreachable target gives the extreme on the far side of the background."""
     fg = oklab_from_lch(0.6, 0.12, 30.0)
     assert oklab_to_hex(enforce_contrast(fg, hex_to_oklab(bg), 21.0)) == expected
+
+
+def test_enforce_in_gamut_has_the_contrast_after_the_clamp():
+    """A vivid orange loses chroma, and with it some contrast, when it is put in gamut."""
+    bg = "#faf6f0"
+    vivid = oklab_from_lch(0.93, 0.2, 60.0)
+    adjusted = enforce_in_gamut(vivid, hex_to_oklab(bg), 4.5)
+    np.testing.assert_allclose(gamut_clamp(adjusted), adjusted, atol=1e-6)
+    assert contrast_ratio(oklab_to_hex(adjusted), bg) >= 4.5

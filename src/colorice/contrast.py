@@ -3,6 +3,8 @@
 import numpy as np
 
 from colorice.oklab import (
+    Lch,
+    gamut_clamp,
     hex_to_srgb,
     oklab_chroma,
     oklab_from_lch,
@@ -33,6 +35,12 @@ def contrast_ratio(hex1: str, hex2: str) -> float:
     return (lighter + 0.05) / (darker + 0.05)
 
 
+def is_dark_background(background: str) -> bool:
+    """Whether white has at least the contrast with this hex color that black has."""
+    white, black = (contrast_ratio(c, background) for c in ("#ffffff", "#000000"))
+    return white >= black
+
+
 def enforce_contrast(
     fg_lab: np.ndarray,
     bg_lab: np.ndarray,
@@ -46,9 +54,10 @@ def enforce_contrast(
     C = oklab_chroma(fg_lab)
     h = oklab_hue(fg_lab)
 
-    # Determine search direction based on bg lightness
-    bg_L = float(bg_lab[0])
-    if bg_L < 0.5:
+    # Search towards the one of white and black that has more contrast with bg:
+    # the other may never reach the target.
+    dark = is_dark_background(bg_hex)
+    if dark:
         # Dark bg: increase fg lightness
         lo, hi = float(fg_lab[0]), 1.0
     else:
@@ -72,19 +81,19 @@ def enforce_contrast(
         if ratio >= min_ratio:
             best = candidate
             best_found = True
-            if bg_L < 0.5:
+            if dark:
                 hi = mid  # try less lightness (closer to original)
             else:
                 lo = mid
         else:
-            if bg_L < 0.5:
+            if dark:
                 lo = mid  # need more lightness
             else:
                 hi = mid
 
     # If no color met the target, fall back to max contrast (white or black)
     if not best_found:
-        if bg_L < 0.5:
+        if dark:
             best = oklab_from_lch(1.0, 0.0, 0.0)  # white
         else:
             best = oklab_from_lch(0.0, 0.0, 0.0)  # black
@@ -92,32 +101,22 @@ def enforce_contrast(
     return best
 
 
-def ensure_distinguishable(
-    colors: list[np.ndarray],
-    min_delta: float = 0.05,
-    max_iterations: int = 8,
-) -> list[np.ndarray]:
-    """Nudge colors apart if their Oklab Euclidean distance < min_delta.
+def enforce_in_gamut(
+    fg_lab: np.ndarray, bg_lab: np.ndarray, min_ratio: float
+) -> np.ndarray:
+    """enforce_contrast for a color that is then put inside the sRGB gamut.
 
-    A single pair-by-pair pass isn't sufficient when 3+ colors are clustered,
-    since nudging (i,j) can leave (j,k) inside the threshold. Iterate until
-    no pair is below min_delta or max_iterations is reached.
+    Less chroma changes the contrast a little, so the two steps are repeated
+    until the hex color has it.
     """
-    result = [c.copy() for c in colors]
-
-    for _ in range(max_iterations):
-        changed = False
-        for i in range(len(result)):
-            for j in range(i + 1, len(result)):
-                dist = float(np.linalg.norm(result[i] - result[j]))
-                if dist < min_delta and dist > 0:
-                    # Push apart along the vector between them
-                    direction = (result[j] - result[i]) / dist
-                    nudge = (min_delta - dist) / 2
-                    result[i] = result[i] - direction * nudge
-                    result[j] = result[j] + direction * nudge
-                    changed = True
-        if not changed:
+    for _ in range(8):
+        fg_lab = gamut_clamp(enforce_contrast(fg_lab, bg_lab, min_ratio))
+        if contrast_ratio(oklab_to_hex(fg_lab), oklab_to_hex(bg_lab)) >= min_ratio:
             break
+    return fg_lab
 
-    return result
+
+def contrast_limit(color: Lch, background: np.ndarray, min_contrast: float) -> float:
+    """The lightness nearest the background's at which the color has the contrast."""
+    start = oklab_from_lch(float(background[0]), color.chroma, color.hue)
+    return float(enforce_in_gamut(start, background, min_contrast)[0])

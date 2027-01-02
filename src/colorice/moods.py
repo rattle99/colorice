@@ -5,7 +5,13 @@ from typing import ClassVar
 
 import numpy as np
 
-from colorice.oklab import gamut_clamp, oklab_chroma, oklab_from_lch, oklab_hue
+from colorice.oklab import (
+    gamut_clamp,
+    oklab_chroma,
+    oklab_from_lch,
+    oklab_hue,
+    shortest_hue_shift,
+)
 
 
 class BaseMood(ABC):
@@ -83,12 +89,6 @@ class MutedMood(BaseMood):
         return result
 
 
-def _shortest_hue_shift(h: float, target: float) -> float:
-    """Compute the shortest signed rotation from h toward target on [0,360)."""
-    diff = (target - h + 180) % 360 - 180
-    return diff
-
-
 class _HueShiftMood(BaseMood):
     """Pull hues toward a center, boost chroma for matching tones."""
 
@@ -104,7 +104,7 @@ class _HueShiftMood(BaseMood):
             L = float(c[0])
             C = oklab_chroma(c)
             h = oklab_hue(c)
-            shift = _shortest_hue_shift(h, self.target_hue)
+            shift = shortest_hue_shift(h, self.target_hue)
             h = (h + shift * self.pull_strength) % 360
             if abs(shift) < 90:
                 C = C * self.chroma_boost  # already on the target side

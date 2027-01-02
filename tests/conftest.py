@@ -55,14 +55,42 @@ def real_hooks(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(hooks, "execute", _EXECUTE)
 
 
-@pytest.fixture(scope="module")
-def image(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """A generated gradient image, written once per test module."""
+@pytest.fixture(scope="session")
+def image_paths(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
+    """The path of every generated image, by image name."""
     # Imported here: the helpers load numpy, Pillow and scikit-learn, which a
     # run of one light test file should not pay for.
     from golden_helpers import write_images
 
-    return write_images(tmp_path_factory.mktemp("images"))["gradient"]
+    return write_images(tmp_path_factory.mktemp("images"))
+
+
+@pytest.fixture(scope="session")
+def extractions(image_paths: dict[str, Path]) -> dict:
+    """The Extraction of every generated image, by image name."""
+    from golden_helpers import extract_image
+
+    return {name: extract_image(path) for name, path in image_paths.items()}
+
+
+@pytest.fixture(scope="session")
+def golden(request: pytest.FixtureRequest) -> dict[str, dict]:
+    """The stored snapshot, rewritten first when --update-golden is given."""
+    from golden_helpers import SNAPSHOT, read_snapshot, write_snapshot
+
+    if request.config.getoption("--update-golden"):
+        write_snapshot(request.getfixturevalue("extractions"))
+    if not SNAPSHOT.exists():
+        pytest.fail(
+            f"{SNAPSHOT} is missing; run pytest with --update-golden", pytrace=False
+        )
+    return read_snapshot()
+
+
+@pytest.fixture
+def image(image_paths: dict[str, Path]) -> Path:
+    """A generated gradient image."""
+    return image_paths["gradient"]
 
 
 @pytest.fixture

@@ -126,7 +126,7 @@ Add each line to the config of its app.
 
 Each run rewrites the rendered files at the same paths, so the lines you added keep working. The starter hooks then reload kitty, Hyprland, i3, sway, waybar, polybar, picom, dunst, mako and cava when they are running, so those apps pick up the new colours. `colorice --apply` re-applies the saved scheme without extracting again.
 
-To keep a scheme you like, copy `~/.local/share/colorice/colors.json` somewhere else; `colorice --scheme <copy> --apply` makes it the saved scheme again and applies it. A pywal `colors.json` loads too, with background, foreground and cursor taken from its 16 colours. A scheme whose wallpaper path holds a control character or a line break is refused.
+To keep a scheme you like, copy `~/.local/share/colorice/colors.json` somewhere else; `colorice --scheme <copy> --apply` makes it the saved scheme again and applies it. You can also use a pywal `colors.json`. For this file, the background and the foreground come from the 16 colors, and the cursor comes from the `special` colors. If the file gives no cursor, the cursor is `color4`. A scheme whose wallpaper path holds a control character or a line break is refused.
 
 The colorice files stay separate from the files of each app. In most apps, the only change in the config is the short line that loads the colorice file. If you remove colorice, each app keeps its last colors, because the colorice file stays in the config folder.
 
@@ -181,10 +181,13 @@ colorice ~/wallpapers
 colorice ~/wallpapers/ocean.png -q -o -
 
 # Light theme with specific moods
-colorice wallpaper.jpg --light -m vibrant,cool
+colorice wallpaper.jpg --mode light -m vibrant,cool
 
-# Region-aware extraction (can help on busy images; returns too few colors on smooth gradients)
-colorice wallpaper.jpg --segment --apply
+# Let colorice select the dark or the light theme for the wallpaper
+colorice wallpaper.jpg --mode auto
+
+# Make the red slot more red, the green slot more green, and so on
+colorice wallpaper.jpg --strength 0.5
 
 # Re-apply existing scheme to templates (no image needed)
 colorice --apply
@@ -198,7 +201,7 @@ colorice wallpaper.jpg --dry-run --apply
 
 ## Template system
 
-Colorice includes a pywal-style template engine. Templates use `{color0}` through `{color15}`, `{background}`, `{foreground}`, `{cursor}`, and `{wallpaper}` placeholders, and your own values from `[variables]` (see [Variables](#variables)).
+Colorice includes a pywal-style template engine. Templates use the placeholders `{color0}` to `{color15}`, `{background}`, `{foreground}`, `{cursor}`, `{wallpaper}` and `{mode}` (`dark` or `light`), and your values from `[variables]` (see [Variables](#variables)).
 
 Edit `~/.config/colorice/config.toml` to map templates to output paths:
 
@@ -226,6 +229,8 @@ Templates support Oklab color manipulation filters for deriving colors beyond th
 {color0.darken_10}            Decrease lightness by 0.10
 {color1.saturate_15}          Increase chroma by 0.15
 {color5.desaturate_10}        Decrease chroma by 0.10
+{background.away_8}           The same as lighten_8 in a dark scheme, and as darken_8 in a light scheme
+{color8.toward_15}            The same as darken_15 in a dark scheme, and as lighten_15 in a light scheme
 {color4.lighten_20.strip}     Manipulation + format modifier
 ```
 
@@ -298,7 +303,7 @@ gtk_font = "gsettings set org.gnome.desktop.interface monospace-font-name {font}
 
 A template uses it the same way: the line `font = {font}` under `[global]` in your copy of `dunst-colors.conf` renders as `font = JetBrains Mono 11`. Every template can use a variable, bundled or your own, and so can every hook, where the value is quoted for the shell like any other placeholder.
 
-- **Names**: letters, digits and underscores, not starting with a digit. The names colorice fills in itself are refused: `color0` to `color15`, `background`, `foreground`, `cursor`, `wallpaper` and `alpha`, and also `mode`, `accent`, `on_accent`, `surface`, `surface_alt`, `selection`, `border`, `muted`, `error`, `warning` and `success`, which are kept for a later version.
+- **Names**: letters, digits and underscores, not starting with a digit. You cannot use the names that colorice fills in: `color0` to `color15`, `background`, `foreground`, `cursor`, `wallpaper`, `mode` and `alpha`. You also cannot use `accent`, `on_accent`, `surface`, `surface_alt`, `selection`, `border`, `muted`, `error`, `warning` and `success`, because a later version will use them.
 - **Values**: text, in quotes. A variable takes no modifiers, so `{font.strip}` stays as written.
 
 ### Defaults
@@ -309,18 +314,39 @@ The `[defaults]` table of `config.toml` holds options you would otherwise pass o
 [defaults]
 moods = ["muted", "cool"]   # the palettes offered, in order, as with -m muted,cool
 min_contrast = 4.5          # as with --min-contrast 4.5
+mode = "auto"               # as with --mode auto
+strength = 0.5              # as with --strength 0.5
 ```
 
 - `moods`: a list of mood names (`colorice --list-moods` shows them). With `--no-preview` or `-q` the first one is used.
 - `min_contrast`: the contrast target, a number.
+- `mode`: `dark` gives a dark theme, and `light` gives a light theme. With `auto`, colorice selects the light theme when the wallpaper is bright, and the dark theme when it is not.
+- `strength`: a number from `0` to `1`. With `0`, each color slot keeps the hue of the wallpaper color, and with `1`, red is red and green is green.
 
-A flag on the command line wins over `[defaults]`, and `[defaults]` wins over the built-in values (`vibrant,muted,warm,cool` and `7.0`). Any other key is an error.
+A flag on the command line has priority over `[defaults]`, and `[defaults]` has priority over the built-in values (`vibrant,muted,warm,cool`, `7.0`, `dark` and `0`). Any other key is an error.
+
+### Overrides
+
+A pinned color has the same value for every wallpaper. You give this value in the `[overrides]` table of `config.toml`:
+
+```toml
+[overrides]
+background = "#000000"
+cursor = "#ffcc00"
+```
+
+- **Keys**: `background`, `foreground`, `cursor`, and `color0` to `color15`. `background` is the same color as `color0`, and `foreground` is the same color as `color7`. Use only one of the two names.
+- **Values**: a color in quotes, in the form `#rrggbb`.
+- **Color slots**: a pinned `color1` to `color6` changes only that color, and the bright color of that slot (`color9` to `color14`) stays as colorice made it.
+- **Dark or light**: with a pinned background, colorice selects the light theme when that background is bright, and the dark theme when it is not. Then `--mode` and the `mode` key of `[defaults]` have no effect.
+- **Warnings**: if a pinned color, other than the cursor, is difficult to read, colorice prints a warning. With `-q`, colorice does not print this warning.
+- **Scheme files**: `[overrides]` has an effect only when colorice reads an image. It does not change a scheme file that you use with `--scheme`.
 
 ## How it works
 
-1. **Extract** — KMeans clustering in Oklab color space, with farthest-first selection for perceptual diversity. Optional Felzenszwalb segmentation for region-aware extraction. Results are cached per-image.
+1. **Extract** - colorice groups the pixels by color in the Oklab color space (KMeans). It also divides the image into regions (Felzenszwalb) and calculates the average color of each region. From these colors, colorice selects the colors that are the most different from each other. Thus a small region with a different color stays in the palette. colorice ignores a color that covers less than 0.2% of the image. colorice keeps the result for each image in a cache.
 2. **Mood transform** — adjusts chroma/lightness/hue per the selected mood (vibrant/muted/warm/cool).
-3. **Assign roles** — maps colors to 16 ANSI slots, sorted by chroma so the palette tracks the wallpaper's character. Foregrounds enforce WCAG contrast against the background via binary search on Oklab lightness.
+3. **Assign roles** - Each color slot (red, green, yellow, blue, magenta and cyan) takes the wallpaper color with the nearest hue. colorice then changes the lightness of these colors, and if necessary their hue, until they are different from each other. colorice also makes sure that the text and the colors have sufficient contrast with the background. A wallpaper with no color gives a gray palette. A higher `--strength` adds six quiet colors. A wallpaper that is mostly gray keeps its colors in the nearest color slots, and the other color slots are gray.
 4. **Apply** — renders templates with the scheme and runs post-apply hooks.
 
 ## Troubleshooting

@@ -1,4 +1,4 @@
-"""TOML configuration: run defaults, template mappings, hooks and variables."""
+"""TOML configuration: run defaults, pinned colors, templates, hooks, variables."""
 
 import importlib.resources
 import os
@@ -7,9 +7,21 @@ import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from importlib.resources.abc import Traversable
+from typing import Any
 
 from colorice.paths import default_config_path, default_template_dir
-from colorice.templates.names import RESERVED_NAMES
+from colorice.scheme import MODES, is_hex_color
+from colorice.templates.names import (
+    BACKGROUND_SLOT,
+    COLOR_NAMES,
+    RESERVED_NAMES,
+    TEXT_SLOT,
+)
+
+# The modes a run can ask for; with auto the image decides.
+MODE_CHOICES = (*MODES, "auto")
+# The strengths a run can ask for, in words; read_strength checks one.
+STRENGTH_RANGE = "a number from 0 to 1"
 
 # $NAME or ${NAME}; a $ before anything else is not a variable.
 _VARIABLE_RE = re.compile(r"\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})", re.ASCII)
@@ -27,6 +39,23 @@ class Defaults:
 
     moods: tuple[str, ...] | None = None
     min_contrast: float | None = None
+    mode: str | None = None
+    strength: float | None = None
+
+
+@dataclass
+class Overrides:
+    """The [overrides] table: colors pinned to one value for every image.
+
+    colors maps a slot number, 0 to 15, to its '#rrggbb' color in lowercase.
+    """
+
+    colors: dict[int, str] = field(default_factory=dict)
+    cursor: str | None = None
+
+    @property
+    def background(self) -> str | None:
+        return self.colors.get(BACKGROUND_SLOT)
 
 
 def _mood_names(value: object) -> tuple[str, ...] | None:
@@ -47,13 +76,43 @@ def _number(value: object) -> float | None:
     return None
 
 
-# Each [defaults] key: what its value must be, and the reader that returns the
-# value, or None when it has the wrong type.
-_DEFAULT_KEYS: dict[str, tuple[str, Callable[[object], object]]] = {
+def _mode(value: object) -> str | None:
+    """value itself when it is one of MODE_CHOICES."""
+    return value if value in MODE_CHOICES else None
+
+
+def read_strength(value: object) -> float | None:
+    """value as a float when it is in STRENGTH_RANGE."""
+    number = _number(value)
+    return number if number is not None and 0 <= number <= 1 else None
+
+
+def _hex_color(value: object) -> str | None:
+    """value in lowercase when it is a '#rrggbb' string."""
+    return value.lower() if is_hex_color(value) else None
+
+
+# Each key of a table: what its value must be, and the reader that returns the
+# value, or None when it is anything else.
+_Keys = dict[str, tuple[str, Callable[[object], object]]]
+
+_DEFAULT_KEYS: _Keys = {
     "moods": ("a non-empty list of mood names", _mood_names),
     "min_contrast": ("a number", _number),
+    "mode": (f"one of {', '.join(MODE_CHOICES)}", _mode),
+    "strength": (STRENGTH_RANGE, read_strength),
 }
-_VALID_DEFAULT_KEYS = f"valid keys: {', '.join(_DEFAULT_KEYS)}"
+_DEFAULTS_HINT = f" (valid keys: {', '.join(_DEFAULT_KEYS)})"
+
+_OVERRIDE_KEYS: _Keys = {
+    name: ("a '#rrggbb' color", _hex_color) for name in COLOR_NAMES
+}
+_OVERRIDES_HINT = " (valid keys: background, foreground, cursor, color0 to color15)"
+# The [overrides] keys that are another name for a slot.
+_SLOT_OF = {
+    "background": f"color{BACKGROUND_SLOT}",
+    "foreground": f"color{TEXT_SLOT}",
+}
 
 
 @dataclass
@@ -80,6 +139,7 @@ class ColoriceConfig:
     hooks: dict[str, str] = field(default_factory=dict)
     defaults: Defaults = field(default_factory=Defaults)
     variables: dict[str, str] = field(default_factory=dict)
+    overrides: Overrides = field(default_factory=Overrides)
 
     def __post_init__(self) -> None:
         if not self.template_dir:
@@ -103,8 +163,8 @@ def load_config(path: str | None = None) -> ColoriceConfig:
     Returns default config (empty template list) if no path is given and the
     default file doesn't exist. Raises ValueError when a given path is not a
     file, and on malformed TOML, a [general] or [[templates]] of the wrong
-    shape, a bad [defaults] or [variables] table, a hook that is not a string,
-    or a path that uses an environment variable that is not set.
+    shape, a bad [defaults], [overrides] or [variables] table, a hook that is
+    not a string, or a path that uses an environment variable that is not set.
     """
     config_path = os.path.expanduser(path or default_config_path())
 
@@ -133,6 +193,7 @@ def load_config(path: str | None = None) -> ColoriceConfig:
         hooks=_hooks(data.get("hooks", {}), config_path),
         defaults=_defaults(data.get("defaults", {}), config_path),
         variables=_variables(data.get("variables", {}), config_path),
+        overrides=_overrides(data.get("overrides", {}), config_path),
     )
 
 
@@ -172,30 +233,50 @@ def _template(index: int, block: dict, config_path: str) -> TemplateMapping:
 
 def _defaults(table: object, config_path: str) -> Defaults:
     """The [defaults] table."""
-    hint = f" ({_VALID_DEFAULT_KEYS})"
     return Defaults(
-        **{
-            key: _default(key, value, config_path)
-            for key, value in _table(table, "defaults", config_path, hint).items()
-        }
+        **_read_table(table, "defaults", _DEFAULT_KEYS, config_path, _DEFAULTS_HINT)
     )
 
 
-def _default(key: str, value: object, config_path: str) -> object:
-    """One [defaults] value, read; an unknown key or a wrong type is a ValueError."""
-    if key not in _DEFAULT_KEYS:
-        raise ValueError(
-            f"Unknown key '{key}' in [defaults] in {config_path}"
-            f" ({_VALID_DEFAULT_KEYS})."
-        )
-    kind, read = _DEFAULT_KEYS[key]
-    parsed = read(value)
-    if parsed is None:
-        raise ValueError(
-            f"'{key}' in [defaults] in {config_path} must be {kind}"
-            f" ({_VALID_DEFAULT_KEYS})."
-        )
-    return parsed
+def _overrides(table: object, config_path: str) -> Overrides:
+    """The [overrides] table; both names of one color together are a ValueError."""
+    colors = _read_table(
+        table, "overrides", _OVERRIDE_KEYS, config_path, _OVERRIDES_HINT
+    )
+    cursor = colors.pop("cursor", None)
+    for name, slot in _SLOT_OF.items():
+        if name in colors and slot in colors:
+            raise ValueError(
+                f"'{name}' and '{slot}' in [overrides] in {config_path} are the"
+                " same color; use only one of them."
+            )
+    return Overrides(
+        colors={
+            int(_SLOT_OF.get(name, name).removeprefix("color")): color
+            for name, color in colors.items()
+        },
+        cursor=cursor,
+    )
+
+
+def _read_table(
+    table: object, name: str, keys: _Keys, config_path: str, hint: str
+) -> dict[str, Any]:
+    """The table [name], each value read by its key's reader.
+
+    An unknown key or a wrong value is a ValueError that ends with hint.
+    """
+    values = {}
+    for key, value in _table(table, name, config_path, hint).items():
+        if key not in keys:
+            raise ValueError(f"Unknown key '{key}' in [{name}] in {config_path}{hint}.")
+        kind, read = keys[key]
+        values[key] = read(value)
+        if values[key] is None:
+            raise ValueError(
+                f"'{key}' in [{name}] in {config_path} must be {kind}{hint}."
+            )
+    return values
 
 
 def _expand_path(value: object, what: str) -> str:

@@ -1,73 +1,126 @@
 """Tests for color extraction."""
 
-import os
-import tempfile
-
 import numpy as np
 import pytest
+from golden_helpers import (
+    IMAGES,
+    N_COLORS,
+    _horizontal,
+    extract_image,
+    image_pixels,
+)
 from PIL import Image
 
 from colorice.extraction import (
-    extract_dominant_colors,
-    extract_dominant_colors_segmented,
-    fill_color_gaps,
-    load_and_resize,
+    Extraction,
+    _cluster_candidates,
+    _extract_array,
+    _farthest_first,
+    _load_image,
 )
 from colorice.oklab import srgb_to_oklab
 
+SEED = 42
 
-def test_extract_returns_correct_count():
-    """Should return the requested number of colors."""
-    # Create fake pixel data: red, green, blue blobs
-    pixels = np.vstack(
-        [
-            np.tile([1.0, 0.0, 0.0], (100, 1)),  # red
-            np.tile([0.0, 1.0, 0.0], (100, 1)),  # green
-            np.tile([0.0, 0.0, 1.0], (100, 1)),  # blue
-        ]
+
+def _distances(points: np.ndarray, colors: list[np.ndarray]) -> np.ndarray:
+    """Oklab distance from every point (row) to every color (column)."""
+    return np.linalg.norm(points[:, None] - np.array(colors), axis=2)
+
+
+@pytest.mark.parametrize(
+    ("name", "lightness"),
+    [
+        ("blocks", 0.611),
+        ("gradient", 0.607),
+        ("gray", 0.585),
+        ("single_hue", 0.468),
+        ("dark", 0.175),
+        ("pastel", 0.890),
+        ("sky", 0.722),
+    ],
+)
+def test_extraction_describes_the_image(extractions, name, lightness):
+    extraction = extractions[name]
+    assert np.shape(extraction.colors) == (8, 3)
+    assert np.isfinite(extraction.colors).all()
+    assert extraction.mean_lightness == pytest.approx(lightness, abs=0.01)
+
+
+@pytest.mark.parametrize("name", IMAGES)
+def test_colors_fit_the_image_as_well_as_clusters_alone(image_paths, extractions, name):
+    pixels = image_pixels(image_paths[name])
+    colors, shares = _cluster_candidates(pixels, N_COLORS, SEED)
+    clusters_alone = _farthest_first(list(colors), N_COLORS, int(np.argmax(shares)))
+    fit, reference = (
+        _distances(pixels, picked).min(axis=1).mean()
+        for picked in (extractions[name].colors, clusters_alone)
     )
-    colors = extract_dominant_colors(pixels, n_colors=3)
-    assert len(colors) == 3
+    assert fit <= 1.10 * reference
 
 
-def test_extract_sorted_by_dominance():
-    """Most dominant cluster should be first."""
-    # More red pixels than others
-    pixels = np.vstack(
-        [
-            np.tile([1.0, 0.0, 0.0], (500, 1)),  # red (dominant)
-            np.tile([0.0, 1.0, 0.0], (100, 1)),  # green
-            np.tile([0.0, 0.0, 1.0], (100, 1)),  # blue
-        ]
-    )
-    colors = extract_dominant_colors(pixels, n_colors=3)
-    # First color should be closest to red in Oklab
-    red_oklab = srgb_to_oklab(np.array([[1.0, 0.0, 0.0]]))[0]
-    dist = np.linalg.norm(colors[0] - red_oklab)
-    assert dist < 0.1, "Most dominant color should be red"
+def test_smooth_gradient_gives_distinct_colors(tmp_path):
+    stops = [(30, 40, 90), (40, 140, 150), (90, 180, 90), (230, 200, 80), (220, 90, 70)]
+    path = tmp_path / "gradient.png"
+    Image.fromarray(np.round(_horizontal(stops)).astype(np.uint8)).save(path)
+    colors = extract_image(path).colors
+    assert len(colors) == 8
+    pairs = _distances(np.array(colors), colors)[np.triu_indices(8, k=1)]
+    assert pairs.min() >= 0.04
 
 
-def test_fill_color_gaps_adds_missing():
-    """Should synthesize colors for missing hue sectors."""
-    # Only provide red-ish colors
-    red_colors = [
-        srgb_to_oklab(np.array([[0.9, 0.1, 0.1]]))[0],
-        srgb_to_oklab(np.array([[0.8, 0.2, 0.1]]))[0],
-    ]
-    filled = fill_color_gaps(red_colors)
-    assert len(filled) > len(red_colors), "Should have added synthetic colors"
+@pytest.mark.parametrize(("name", "limit"), [("blocks", 0.03), ("sky", 0.02)])
+def test_every_flat_area_is_found(extractions, name, limit):
+    """Even the red patch of the sky, which covers 1 percent of the image."""
+    areas = srgb_to_oklab(np.unique(IMAGES[name]().reshape(-1, 3), axis=0) / 255)
+    assert _distances(areas, extractions[name].colors).min(axis=1).max() <= limit
 
 
-def test_fill_color_gaps_preserves_existing():
-    """Should not remove existing colors."""
-    colors = [
-        srgb_to_oklab(np.array([[1.0, 0.0, 0.0]]))[0],
-        srgb_to_oklab(np.array([[0.0, 1.0, 0.0]]))[0],
-    ]
-    filled = fill_color_gaps(colors)
-    # Original colors should still be present
-    for orig in colors:
-        assert any(np.allclose(orig, f, atol=0.001) for f in filled)
+def test_speckles_are_not_picked():
+    """120 single pixels of a far color cover 0.1 percent of the image."""
+    img = np.empty((300, 400, 3))
+    img[:, :150] = (0.20, 0.30, 0.55)
+    img[:, 150:280] = (0.75, 0.70, 0.55)
+    img[:, 280:] = (0.35, 0.50, 0.35)
+    k = np.arange(120)
+    img[k * 37 % 300, k * 101 % 400] = speckle = (1.0, 0.0, 0.9)
+    colors = _extract_array(img, N_COLORS, SEED).colors
+    assert _distances(srgb_to_oklab(np.array([speckle])), colors).min() > 0.05
+
+
+@pytest.mark.parametrize(
+    ("ramp_ends", "ramp_is_first"),
+    [((0.4, 0.5), True), ((0.1, 0.9), False)],
+    ids=["ramp close to one color", "ramp of many colors"],
+)
+def test_color_of_the_largest_area_comes_first(ramp_ends, ramp_is_first):
+    """A gray ramp, which is one region, covers 60 percent and a flat red the rest.
+
+    The ramp takes many clusters, so only its region can come before the red,
+    and only when the ramp's mean stands for all of it.
+    """
+    img = np.empty((10, 100, 3))
+    img[:, :60] = np.linspace(*ramp_ends, 60)[:, None]
+    img[:, 60:] = (0.8, 0.3, 0.2)
+    extraction = _extract_array(img, N_COLORS, SEED)
+    ramp, red = (srgb_to_oklab(a.reshape(-1, 3)) for a in (img[:, :60], img[:, 60:]))
+    area = ramp if ramp_is_first else red
+    assert np.linalg.norm(extraction.colors[0] - area.mean(axis=0)) <= 0.01
+    of_red = _distances(red[:1], extraction.colors).argmin()
+    assert extraction.shares[of_red] == pytest.approx(0.4)
+
+
+def test_one_color_image():
+    img = np.full((20, 20, 3), 0.5)
+    colors = _extract_array(img, N_COLORS, SEED).colors
+    assert len(colors) == N_COLORS
+    assert _distances(srgb_to_oklab(img[0, :1]), colors).max() <= 1e-6
+
+
+def test_extractions_compare_by_identity():
+    """Comparing the arrays of two extractions with the same content would raise."""
+    one, other = (Extraction([np.zeros(3)], [1.0], 0.0) for _ in range(2))
+    assert one != other
 
 
 @pytest.mark.parametrize(
@@ -82,81 +135,4 @@ def test_load_rejects_unusable_image(tmp_path, write, message):
     path = tmp_path / "image.png"
     write(path)
     with pytest.raises(ValueError, match=message):
-        load_and_resize(str(path))
-
-
-def _make_test_image(
-    path: str, regions: list[tuple[tuple[int, int, int], int]]
-) -> None:
-    """Create a test image with colored blocks stacked vertically."""
-    width = 256
-    total_height = sum(h for _, h in regions)
-    img = Image.new("RGB", (width, total_height))
-    y = 0
-    for color, height in regions:
-        for row in range(y, y + height):
-            for col in range(width):
-                img.putpixel((col, row), color)
-        y += height
-    img.save(path)
-
-
-def test_segmented_returns_correct_count():
-    """Segmented extraction should return the requested number of colors."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        path = os.path.join(tmpdir, "test.png")
-        _make_test_image(
-            path,
-            [
-                ((255, 0, 0), 64),  # red
-                ((0, 255, 0), 64),  # green
-                ((0, 0, 255), 64),  # blue
-                ((255, 255, 0), 64),  # yellow
-            ],
-        )
-        colors = extract_dominant_colors_segmented(path, n_colors=4)
-        assert len(colors) == 4
-
-
-def test_segmented_finds_small_regions():
-    """Segmented extraction should surface colors from small regions.
-
-    A tiny accent region that KMeans would ignore should get equal weight
-    when each segment contributes independently.
-    """
-    with tempfile.TemporaryDirectory() as tmpdir:
-        path = os.path.join(tmpdir, "test.png")
-        # 90% blue sky, 10% red subject
-        _make_test_image(
-            path,
-            [
-                ((30, 60, 150), 230),  # large blue region
-                ((220, 40, 30), 26),  # small red region
-            ],
-        )
-        colors = extract_dominant_colors_segmented(path, n_colors=4)
-        # Should have at least 2 distinct colors (not all blue)
-        hexes = set()
-        from colorice.oklab import oklab_to_hex
-
-        for c in colors:
-            hexes.add(oklab_to_hex(c))
-        assert len(hexes) >= 2, f"Expected diverse colors, got {hexes}"
-
-
-def test_segmented_all_colors_valid_oklab():
-    """Segmented colors should be valid Oklab values."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        path = os.path.join(tmpdir, "test.png")
-        _make_test_image(
-            path,
-            [
-                ((200, 100, 50), 86),
-                ((50, 100, 200), 86),
-                ((100, 200, 50), 86),
-            ],
-        )
-        colors = extract_dominant_colors_segmented(path, n_colors=3)
-        for c in colors:
-            assert np.all(np.isfinite(c)), f"Non-finite color: {c}"
-            assert 0.0 <= float(c[0]) <= 1.0, f"L out of range: {c[0]}"
+        _load_image(str(path))

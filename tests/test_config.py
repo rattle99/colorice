@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from colorice.config import ColoriceConfig, Defaults, load_config
+from colorice.config import ColoriceConfig, Defaults, Overrides, load_config
 
 
 def test_missing_config_returns_defaults():
@@ -59,6 +59,7 @@ output = "~/.config/kitty/colors.conf"
     assert config.templates[0].input == "kitty.conf"
     assert config.templates[0].hook is None
     assert config.defaults == Defaults()
+    assert config.overrides == Overrides()
 
 
 def test_load_full_config(tmp_path):
@@ -88,9 +89,16 @@ mid = "swww img {wallpaper}"
 [defaults]
 moods = ["warm", "cool"]
 min_contrast = 4.5
+mode = "auto"
+strength = 1
 
 [variables]
 font = "Monospace 10"
+
+[overrides]
+background = "#000000"
+color7 = "#ABCDEF"
+cursor = "#FFCC00"
 """,
         encoding="utf-8",
     )
@@ -104,19 +112,27 @@ font = "Monospace 10"
         ("alpha", ""),
         ("mid", "swww img {wallpaper}"),
     ]
-    assert config.defaults == Defaults(moods=("warm", "cool"), min_contrast=4.5)
+    assert config.defaults == Defaults(
+        moods=("warm", "cool"), min_contrast=4.5, mode="auto", strength=1.0
+    )
     assert config.variables == {"font": "Monospace 10"}
+    assert config.overrides == Overrides(
+        colors={0: "#000000", 7: "#abcdef"}, cursor="#ffcc00"
+    )
 
 
 @pytest.mark.parametrize(
-    ("line", "key"),
+    ("line", "named"),
     [
-        ("colors = 6", "colors"),
-        ('moods = "warm"', "moods"),
-        ('moods = ["warm", 1]', "moods"),
-        ("moods = []", "moods"),
-        ('min_contrast = "7"', "min_contrast"),
-        ("min_contrast = true", "min_contrast"),
+        ("colors = 6", "'colors'"),
+        ('moods = "warm"', "'moods'"),
+        ('moods = ["warm", 1]', "'moods'"),
+        ("moods = []", "'moods'"),
+        ('min_contrast = "7"', "'min_contrast'"),
+        ("min_contrast = true", "'min_contrast'"),
+        ('mode = "dim"', "'mode'.*dark, light, auto"),
+        ("strength = 1.5", "'strength'.*from 0 to 1"),
+        ('strength = "1"', "'strength'.*from 0 to 1"),
     ],
     ids=[
         "unknown key",
@@ -125,13 +141,50 @@ font = "Monospace 10"
         "moods empty",
         "min_contrast string",
         "min_contrast boolean",
+        "unknown mode",
+        "strength over 1",
+        "strength string",
     ],
 )
-def test_bad_defaults_raise(tmp_path, line, key):
+def test_bad_defaults_raise(tmp_path, line, named):
     path = tmp_path / "config.toml"
     path.write_text(f"[defaults]\n{line}\n", encoding="utf-8")
-    with pytest.raises(ValueError, match=f"'{key}'"):
+    with pytest.raises(ValueError, match=named):
         load_config(str(path))
+
+
+_OVERRIDE_KEYS = r"valid keys: background, foreground, cursor, color0 to color15\)"
+
+
+@pytest.mark.parametrize(
+    ("text", "named"),
+    [
+        ('[overrides]\ncolor16 = "#000000"', f"'color16'.*{_OVERRIDE_KEYS}"),
+        ('[overrides]\ncursor = "red"', f"'cursor'.*{_OVERRIDE_KEYS}"),
+        (
+            '[overrides]\nbackground = "#000000"\ncolor0 = "#000000"',
+            "'background' and 'color0'",
+        ),
+        (
+            '[overrides]\nforeground = "#ffffff"\ncolor7 = "#ffffff"',
+            "'foreground' and 'color7'",
+        ),
+        ('overrides = "#000000"', _OVERRIDE_KEYS),
+    ],
+    ids=[
+        "unknown key",
+        "color name",
+        "both names of color0",
+        "both names of color7",
+        "not a table",
+    ],
+)
+def test_bad_overrides_raise(tmp_path, text, named):
+    path = tmp_path / "config.toml"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match=named) as error:
+        load_config(str(path))
+    assert f"[overrides] in {path}" in str(error.value)
 
 
 @pytest.mark.parametrize(

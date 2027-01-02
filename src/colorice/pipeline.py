@@ -9,19 +9,18 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import Any
 
-import numpy as np
-
 from colorice.cache import get_cache_key, load_cached, save_cache
-from colorice.config import Defaults
-from colorice.extraction import (
-    extract_dominant_colors,
-    extract_dominant_colors_segmented,
-    fill_color_gaps,
-    load_and_resize,
-)
+from colorice.config import Defaults, Overrides
+from colorice.contrast import is_dark_background
+from colorice.extraction import Extraction, extract
 from colorice.moods import BaseMood, MoodRegistry
-from colorice.palette import assign_ansi_roles
+from colorice.oklab import oklab_chroma
+from colorice.palette import assign_ansi_roles, snap_near_grays
 from colorice.scheme import ColorScheme, check_wallpaper
+
+# With mode auto, an image at least this light (mean Oklab lightness) gets a
+# light theme.
+_AUTO_LIGHT_LIGHTNESS = 0.70
 
 
 @dataclass(frozen=True)
@@ -31,9 +30,8 @@ class Options:
     moods: tuple[str, ...] = ("vibrant", "muted", "warm", "cool")
     n_colors: int = 8
     min_contrast: float = 7.0
-    light: bool = False
-    semantic: bool = False
-    segment: bool = False
+    mode: str = "dark"  # or "light" or "auto"
+    strength: float = 0.0  # up to 1.0, see palette.assign_ansi_roles
 
 
 def resolve_options(given: Mapping[str, Any], defaults: Defaults) -> Options:
@@ -56,64 +54,89 @@ class Generated:
     cached: bool
 
 
-def extract_colors(
-    image: str, *, n_colors: int, segment: bool
-) -> tuple[list[np.ndarray], bool]:
-    """The image's extracted Oklab colours, and True when they came from the cache."""
+def extract_colors(image: str, *, n_colors: int) -> tuple[Extraction, bool]:
+    """The image's Extraction, and True when it came from the cache."""
     try:
-        key = get_cache_key(image, n_colors=n_colors, segment=segment)
+        key = get_cache_key(image, n_colors=n_colors)
     except OSError as e:
         raise ValueError(f"Cannot read image: {e}") from e
-    colors = load_cached(key)
-    if colors is not None:
-        return colors, True
-    if segment:
-        colors = extract_dominant_colors_segmented(image, n_colors=n_colors)
-    else:
-        colors = extract_dominant_colors(load_and_resize(image), n_colors=n_colors)
-    save_cache(key, colors)
-    return colors, False
+    extraction = load_cached(key)
+    if extraction is not None:
+        return extraction, True
+    extraction = extract(image, n_colors=n_colors)
+    save_cache(key, extraction)
+    return extraction, False
 
 
 def build_palette(
-    extracted: list[np.ndarray],
+    extraction: Extraction,
     mood: BaseMood,
     *,
     min_contrast: float,
     light: bool,
-    semantic: bool,
+    strength: float,
+    pinned: Mapping[int, str] | None = None,
 ) -> list[str]:
-    """One mood's 16 hex colours from extracted Oklab colours."""
-    colors = fill_color_gaps(extracted) if semantic else extracted
+    """One mood's 16 hex colours from an image's Extraction."""
+    colors = snap_near_grays(extraction.colors)
     return assign_ansi_roles(
         mood.transform(colors),
+        mean_lightness=extraction.mean_lightness,
+        gray_share=sum(
+            share
+            for color, share in zip(colors, extraction.shares, strict=True)
+            if oklab_chroma(color) == 0
+        ),
         min_contrast=min_contrast,
         light=light,
-        semantic=semantic,
+        strength=strength,
+        pinned=pinned,
     )
 
 
-def generate(image: str, options: Options) -> Generated:
-    """Every requested mood's scheme for one image."""
+def auto_mode(mean_lightness: float) -> str:
+    """The mode auto picks for an image with this mean Oklab lightness."""
+    return "light" if mean_lightness >= _AUTO_LIGHT_LIGHTNESS else "dark"
+
+
+def _mode_on(background: str) -> str:
+    """The mode of a theme on this background: light when black stands out more."""
+    return "dark" if is_dark_background(background) else "light"
+
+
+def generate(
+    image: str, options: Options, overrides: Overrides | None = None
+) -> Generated:
+    """Every requested mood's scheme for one image, with the pinned colours in it.
+
+    A pinned background decides the mode, whatever the options ask for.
+    """
+    overrides = overrides or Overrides()
     # Checked first, so an unknown mood or a wallpaper path no scheme may hold
     # fails before any extraction or caching.
     moods = [MoodRegistry.get(name) for name in options.moods]
     wallpaper = os.path.abspath(image)
     check_wallpaper(wallpaper)
-    extracted, cached = extract_colors(
-        image, n_colors=options.n_colors, segment=options.segment
-    )
+    extraction, cached = extract_colors(image, n_colors=options.n_colors)
+    mode = options.mode
+    if overrides.background is not None:
+        mode = _mode_on(overrides.background)
+    elif mode == "auto":
+        mode = auto_mode(extraction.mean_lightness)
     schemes = [
         ColorScheme(
             wallpaper=wallpaper,
             mood=mood.name,
             colors=build_palette(
-                extracted,
+                extraction,
                 mood,
                 min_contrast=options.min_contrast,
-                light=options.light,
-                semantic=options.semantic,
+                light=mode == "light",
+                strength=options.strength,
+                pinned=overrides.colors,
             ),
+            mode=mode,
+            given_cursor=overrides.cursor,
         )
         for mood in moods
     ]

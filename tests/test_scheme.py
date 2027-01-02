@@ -43,11 +43,12 @@ def test_write_creates_file(sample_scheme, tmp_path):
     """Write should create a file that loads back as the same scheme.
 
     Spaces, quotes and non-ASCII letters, a joined emoji too, are fine in the
-    wallpaper path.
+    wallpaper path. The mode is kept even when the colors show the other one.
     """
     scheme = dataclasses.replace(
         sample_scheme,
         wallpaper='/walls/caf\u00e9 "night" \U0001f469\u200d\U0001f4bb.png',
+        mode="light",
     )
     path = str(tmp_path / "colors.json")
     scheme.write(path)
@@ -89,13 +90,44 @@ def test_bad_file_is_a_value_error(tmp_path, text, named):
     assert named is None or named in str(error.value)
 
 
-def test_pywal_file_takes_special_colors_from_the_sixteen(sample_scheme, tmp_path):
+def test_pywal_file_keeps_only_its_cursor_of_the_special_colors(
+    sample_scheme, tmp_path
+):
     data = sample_scheme.to_json()
     del data["mood"]
-    data["special"] = {"background": "#000000", "foreground": "#ffffff"}
+    data["special"] = dict.fromkeys(("background", "foreground", "cursor"), "#ffcc00")
     data["colors"]["color7"] = "#ABCDEF"
     path = tmp_path / "colors.json"
     path.write_text(json.dumps(data), encoding="utf-8")
     scheme = ColorScheme.load(str(path))
     assert scheme.mood == "unknown"
-    assert scheme.foreground == "#ABCDEF"
+    assert scheme.special == {
+        "background": "#191724",
+        "foreground": "#ABCDEF",
+        "cursor": "#ffcc00",
+    }
+
+
+@pytest.mark.parametrize(
+    ("given", "cursor"), [(None, "#000000"), ("#ffcc00", "#ffcc00")]
+)
+def test_cursor_follows_the_colors_unless_given(sample_scheme, given, cursor):
+    scheme = dataclasses.replace(sample_scheme, given_cursor=given)
+    assert dataclasses.replace(scheme, colors=["#000000"] * 16).cursor == cursor
+
+
+@pytest.mark.parametrize(
+    "stored", [{}, {"mode": "auto"}, {"mode": ["light"]}], ids=["none", "auto", "list"]
+)
+@pytest.mark.parametrize(
+    ("background", "foreground", "mode"),
+    [("#191724", "#ecf0f1", "dark"), ("#ecf0f1", "#191724", "light")],
+    ids=["dark", "light"],
+)
+def test_mode_follows_the_colors_when_not_stored(
+    tmp_path, stored, background, foreground, mode
+):
+    colors = _BLACK | {"color0": background, "color7": foreground}
+    path = tmp_path / "colors.json"
+    path.write_text(json.dumps({"colors": colors, **stored}), encoding="utf-8")
+    assert ColorScheme.load(str(path)).mode == mode

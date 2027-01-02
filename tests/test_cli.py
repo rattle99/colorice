@@ -12,11 +12,14 @@ import subprocess
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from colorice.cli import main
 from colorice.config import load_starter_config, starter_config
 from colorice.display import preview_palette
+from colorice.extraction import Extraction
+from colorice.oklab import oklab_from_lch
 from colorice.paths import (
     cache_dir,
     config_dir,
@@ -53,6 +56,13 @@ def _write_config(text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
+def _palette_report(err: str) -> list[str]:
+    """The lines of a run's stderr that say how good the palette is."""
+    return [
+        line for line in err.splitlines() if line.startswith(("  Note", "  Warning"))
+    ]
+
+
 def _app_folder(name: str) -> Path:
     """Make an app's folder under the config home, as installing the app would."""
     folder = Path(config_home(), name)
@@ -82,6 +92,89 @@ def test_image_run_writes_scheme(image, tmp_path, pass_folder):
     assert not os.path.exists(os.path.join(data_dir(), "colors.sh"))
 
 
+def test_segment_is_accepted_and_does_nothing(image, capsys):
+    main([str(image), "-q", "-o", "-"])
+    plain = capsys.readouterr().out
+    main([str(image), "-q", "-o", "-", "--segment"])
+    assert capsys.readouterr().out == plain
+
+
+def test_help_leaves_out_the_old_options(capsys):
+    assert _exit_code(["--help"]) == 0
+    help_text = capsys.readouterr().out
+    assert "--segment" not in help_text
+    assert "--colors" not in help_text
+    assert "--light" not in help_text
+    assert "--semantic" not in help_text
+    assert "--mode" in help_text
+    assert "--strength" in help_text
+
+
+def test_light_means_mode_light(image, capsys):
+    main([str(image), "-q", "-o", "-", "--light"])
+    light = capsys.readouterr().out
+    main([str(image), "-q", "-o", "-", "--mode", "light"])
+    assert capsys.readouterr().out == light
+    assert json.loads(light)["mode"] == "light"
+
+
+def test_strength_wins_over_semantic_which_means_1(image, capsys):
+    def colors(*flags: str) -> list[str]:
+        main([str(image), "-q", "-o", "-", *flags])
+        return [*json.loads(capsys.readouterr().out)["colors"].values()]
+
+    plain, full = colors(), colors("--strength", "1")
+    assert colors("--strength", "0.5")[1:7] not in (plain[1:7], full[1:7])
+    assert colors("--semantic") == full
+    assert colors("--semantic", "--strength", "0") == plain
+
+
+def test_auto_saves_and_reports_the_picked_mode(image, capsys):
+    main([str(image), "--no-preview", "-o", "-", "--mode", "auto"])
+    out, err = capsys.readouterr()
+    assert json.loads(out)["mode"] == "dark"
+    assert "dark" in err
+
+
+@pytest.mark.parametrize(
+    ("flags", "notes"),
+    [([], 1), (["--strength", "1"], 0), (["-q"], 0)],
+    ids=["strength 0", "strength 1", "quiet"],
+)
+def test_gray_wallpaper_gets_one_note(image_paths, capsys, flags, notes):
+    main([str(image_paths["gray"]), "--no-preview", "-o", "-", *flags])
+    err = capsys.readouterr().err
+    note = (
+        "  Note: this wallpaper has no color, so the palette is gray. "
+        "Use --strength to add color.\n"
+    )
+    assert err.count(note) == notes
+    assert "very similar" not in err
+
+
+@pytest.mark.parametrize(
+    ("hues", "has_note"),
+    [((265,), True), ((265, 25), True), ((265, 25, 145), False)],
+    ids=["five gray slots", "four gray slots", "three gray slots"],
+)
+def test_mostly_gray_palette_gets_one_note(image, monkeypatch, capsys, hues, has_note):
+    """Each hue is one of eight colors with equal shares; the others are grays."""
+    grays = [np.array([x, 0.0, 0.0]) for x in np.linspace(0.1, 0.9, 8 - len(hues))]
+    colors = grays + [oklab_from_lch(0.6, 0.12, hue) for hue in hues]
+    extraction = Extraction(colors, [1 / 8] * 8, mean_lightness=0.5)
+    monkeypatch.setattr(
+        "colorice.pipeline.extract_colors", lambda *_, **__: (extraction, False)
+    )
+    main([str(image), "--no-preview", "-o", "-"])
+    err = capsys.readouterr().err
+    note = (
+        "  Note: this wallpaper has little color, so most of the palette is gray. "
+        "Use --strength to add color.\n"
+    )
+    assert err.count(note) == int(has_note)
+    assert ("very similar" in err) is not has_note
+
+
 def test_folder_run_avoids_saved_wallpaper(
     image, sample_scheme, tmp_path, monkeypatch, capsys
 ):
@@ -106,6 +199,7 @@ def test_folder_run_avoids_saved_wallpaper(
         ("empty", [], None),
         (None, ["-m", "vibrant,nope"], None),
         (None, [], "[defaults]\ncolors = 6\n"),
+        (None, [], '[overrides]\nbackground = "black"\n'),
         (None, ["--config", "missing.toml"], None),
     ],
     ids=[
@@ -113,6 +207,7 @@ def test_folder_run_avoids_saved_wallpaper(
         "empty folder",
         "unknown mood",
         "unknown defaults key",
+        "bad override",
         "missing --config",
     ],
 )
@@ -129,7 +224,8 @@ def test_bad_input_exits_cleanly(
     with pytest.raises(SystemExit) as exit_info:
         main([str(path), *flags, "-o", str(output)])
     assert exit_info.value.code == 1
-    assert capsys.readouterr().err.startswith("Error:")
+    [line] = capsys.readouterr().err.splitlines()
+    assert line.startswith("Error:")
     assert not output.exists()
     # Moods and config are checked before extraction, so nothing was cached either.
     assert not os.path.exists(cache_dir())
@@ -183,8 +279,24 @@ def test_bad_scheme_file_exits_cleanly(sample_scheme, tmp_path, capsys, option, 
 
 @pytest.mark.parametrize(
     "flags",
-    [["--scheme", "liked.json"], ["--colors", "2"], ["--colors", "17"]],
-    ids=["image and scheme file", "2 colors", "17 colors"],
+    [
+        ["--scheme", "liked.json"],
+        ["--colors", "2"],
+        ["--colors", "17"],
+        ["--mode", "dim"],
+        ["--strength", "1.5"],
+        ["--strength", "-0.1"],
+        ["--strength", "x"],
+    ],
+    ids=[
+        "image and scheme file",
+        "2 colors",
+        "17 colors",
+        "unknown mode",
+        "strength over 1",
+        "strength under 0",
+        "strength not a number",
+    ],
 )
 def test_usage_error_exits_with_2(image, flags):
     with pytest.raises(SystemExit) as exit_info:
@@ -241,15 +353,102 @@ def test_tilde_in_output_is_the_home_folder(image, tmp_path, monkeypatch, capsys
 
 
 @pytest.mark.parametrize(
-    ("flags", "mood"),
-    [([], "cool"), (["-m", "warm,vibrant"], "warm")],
-    ids=["config", "flag"],
+    ("flags", "mood", "mode", "strength"),
+    [
+        ([], "cool", "light", "0.5"),
+        (["-m", "warm,vibrant"], "warm", "light", "0.5"),
+        (["--mode", "dark", "--light"], "cool", "dark", "0.5"),
+        (["--strength", "0"], "cool", "light", "0"),
+    ],
+    ids=[
+        "config",
+        "moods flag",
+        "mode flag, which wins over --light",
+        "strength flag",
+    ],
 )
-def test_defaults_moods_unless_flag_given(image, tmp_path, flags, mood):
-    _write_config('[defaults]\nmoods = ["cool", "muted"]\n')
-    output = tmp_path / "colors.json"
-    main([str(image), "-q", "-o", str(output), *flags])
-    assert json.loads(output.read_text(encoding="utf-8"))["mood"] == mood
+def test_defaults_unless_flag_given(image, capsys, flags, mood, mode, strength):
+    """A run with [defaults] gives the scheme of a run with every setting as a flag."""
+    run = [str(image), "-q", "-o", "-"]
+    main([*run, "-m", mood, "--mode", mode, "--strength", strength])
+    expected = capsys.readouterr().out
+    _write_config(
+        '[defaults]\nmoods = ["cool", "muted"]\nmode = "light"\nstrength = 0.5\n'
+    )
+    main([*run, *flags])
+    assert capsys.readouterr().out == expected
+
+
+def test_overrides_pin_an_image_run_and_leave_a_scheme_file(
+    image, sample_scheme, tmp_path, capsys
+):
+    config = tmp_path / "pins.toml"
+    config.write_text(
+        '[overrides]\nbackground = "#000000"\ncursor = "#ffcc00"\n', encoding="utf-8"
+    )
+    liked = tmp_path / "liked.json"
+    sample_scheme.write(str(liked))
+    flags = ["--config", str(config), "-q", "-o", "-"]
+    main([str(image), *flags])
+    data = json.loads(capsys.readouterr().out)
+    assert data["colors"]["color0"] == "#000000"
+    assert data["special"]["cursor"] == "#ffcc00"
+    main(["--scheme", str(liked), *flags])
+    assert json.loads(capsys.readouterr().out) == sample_scheme.to_json()
+
+
+@pytest.mark.parametrize(
+    ("name", "pins", "named"),
+    [
+        ("gray", 'background = "#2e3440"', ["no color, so"]),
+        ("gray", 'color1 = "#550000"', ["no color, so", "color1 (red) is pinned"]),
+        (
+            "blocks",
+            'background = "#666666"\ncolor1 = "#ff0000"',
+            ["the pinned background #666666", "color1 (red) is pinned"],
+        ),
+        ("blocks", 'foreground = "#ffffff"', []),
+    ],
+    ids=[
+        "gray wallpaper",
+        "gray wallpaper, unreadable slot",
+        "middle background, unreadable slot",
+        "no room for color15",
+    ],
+)
+def test_report_on_pinned_colors(image_paths, capsys, name, pins, named):
+    """The lines that help, in this order, and none about similar colors."""
+    _write_config(f"[overrides]\n{pins}\n")
+    main([str(image_paths[name]), "--no-preview", "-o", "-", "--mode", "auto"])
+    err = capsys.readouterr().err
+    report = _palette_report(err)
+    assert len(report) == len(named)
+    assert all(text in line for text, line in zip(named, report, strict=True))
+    # A pinned background decides the mode, not the image.
+    assert ("Picked" in err) is ("background" not in pins)
+
+
+@pytest.mark.parametrize(
+    ("pins", "min_contrast", "no_room"),
+    [
+        ('background = "#cb4b16"', "4.5", True),
+        ('background = "#cb4b16"\nforeground = "#ffffff"', "7.0", True),
+        ('background = "#666666"', "4.5", False),
+        ('background = "#666666"\nforeground = "#ffffff"', "7.0", False),
+    ],
+    ids=["no room", "no room, pinned text", "room", "room, pinned text"],
+)
+def test_pinned_background_with_no_room(
+    image_paths, capsys, pins, min_contrast, no_room
+):
+    """The text is no sign of it: at 4.5 it has its target, and it can be pinned."""
+    _write_config(f"[overrides]\n{pins}\n")
+    flags = ["--no-preview", "-o", "-", "--min-contrast", min_contrast]
+    main([str(image_paths["blocks"]), *flags])
+    report = _palette_report(capsys.readouterr().err)
+    assert ("the pinned background" in report[0]) is no_room
+    assert any("very similar" in line for line in report) is not no_room
+    assert not any("no color," in line for line in report)
 
 
 @pytest.mark.parametrize(

@@ -1,20 +1,30 @@
 """CLI interface for colorice: parse the arguments, then run one mode.
 
 pipeline, palette, moods, display and templates.applicator load numpy, and
-pipeline and palette also Pillow and scikit-learn (scikit-image follows with
---segment). They are imported inside the functions that need them, so
---help, --version, --init and the checks on arguments, config and paths run
-without them. --list-moods does load numpy, which moods.py imports. The
-modules imported at the top are the standard library and colorice modules
-that load none of these packages.
+pipeline also Pillow and scikit-learn (scikit-image follows when the
+image's extraction is not in the cache). They are imported inside the
+functions that need them, so --help, --version, --init and the checks on
+arguments, config and paths run without them. --list-moods does load numpy,
+which moods.py imports. The modules imported at the top are the standard
+library and colorice modules that load none of these packages.
 """
 
 import argparse
 import os
 import sys
+from collections.abc import Mapping
+from typing import TYPE_CHECKING
 
 from colorice import __version__
-from colorice.config import ColoriceConfig, load_config, load_starter_config
+from colorice.config import (
+    MODE_CHOICES,
+    STRENGTH_RANGE,
+    ColoriceConfig,
+    Overrides,
+    load_config,
+    load_starter_config,
+    read_strength,
+)
 from colorice.init_templates import install_default_config, install_default_templates
 from colorice.messages import fail, kept_backup, status, warn
 from colorice.paths import (
@@ -24,6 +34,9 @@ from colorice.paths import (
 )
 from colorice.picker import pick_image
 from colorice.scheme import ColorScheme
+
+if TYPE_CHECKING:
+    from colorice.pipeline import Options
 
 # A shell gives a command ended by a fatal signal the status 128 + its number;
 # SIGINT, sent by Ctrl-C, is 2.
@@ -70,6 +83,17 @@ def _add_scheme_arguments(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _strength(text: str) -> float:
+    """The --strength value; anything outside STRENGTH_RANGE is a usage error."""
+    try:
+        strength = read_strength(float(text))
+    except ValueError:
+        strength = None
+    if strength is None:
+        raise argparse.ArgumentTypeError(f"must be {STRENGTH_RANGE}, not {text!r}")
+    return strength
+
+
 def _add_settings(parser: argparse.ArgumentParser) -> None:
     """The run settings that take a value."""
     # Run settings default to None, "not given": config.toml [defaults] and then
@@ -80,12 +104,8 @@ def _add_settings(parser: argparse.ArgumentParser) -> None:
         help="Comma-separated mood names (default: vibrant,muted,warm,cool, or "
         "moods under [defaults] in config.toml)",
     )
-    parser.add_argument(
-        "-c",
-        "--colors",
-        type=int,
-        help="Number of dominant colors to extract (3-16, default: 8)",
-    )
+    # An internal detail, so --help does not show it.
+    parser.add_argument("-c", "--colors", type=int, help=argparse.SUPPRESS)
     parser.add_argument(
         "--min-contrast",
         type=float,
@@ -96,19 +116,28 @@ def _add_settings(parser: argparse.ArgumentParser) -> None:
         "above 4.5 don't push colored slots higher because that washes out "
         "chroma; values below 4.5 are honoured.",
     )
+    parser.add_argument(
+        "--mode",
+        choices=MODE_CHOICES,
+        help="Theme to generate; auto picks light for a bright wallpaper and "
+        "dark for any other (default: dark, or mode under [defaults] in "
+        "config.toml)",
+    )
+    parser.add_argument(
+        "--strength",
+        metavar="N",
+        type=_strength,
+        help="How far color1-6 go toward their ANSI hues, from 0, where each keeps "
+        "the hue of its wallpaper color, to 1, where red is red and green is green "
+        "(default: 0, or strength under [defaults] in config.toml)",
+    )
 
 
 def _add_switches(parser: argparse.ArgumentParser) -> None:
     """The switches that shape the run and its output."""
     parser.add_argument(
-        "--semantic",
-        action="store_true",
-        help="Semantic mode — enforce ANSI color name conventions (red looks red, etc.)",
-    )
-    parser.add_argument(
         "--no-preview", action="store_true", help="Skip preview, output first palette"
     )
-    parser.add_argument("--light", action="store_true", help="Generate light theme")
     parser.add_argument(
         "-q",
         "--quiet",
@@ -116,11 +145,12 @@ def _add_switches(parser: argparse.ArgumentParser) -> None:
         help="Print no status lines, per-app lines or dry-run listing, and use the "
         "first palette without asking",
     )
-    parser.add_argument(
-        "--segment",
-        action="store_true",
-        help="Use Felzenszwalb segmentation for region-aware extraction",
-    )
+    # Still accepted, so an older command that has one keeps working. --light
+    # means --mode light and --semantic --strength 1; --segment does nothing, as
+    # every run uses the image's regions.
+    parser.add_argument("--light", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--semantic", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--segment", action="store_true", help=argparse.SUPPRESS)
 
 
 def _add_apply_arguments(parser: argparse.ArgumentParser) -> None:
@@ -272,7 +302,12 @@ def _run_image(
     """The scheme chosen from the image's moods, saved."""
     if args.colors is not None and (args.colors < 3 or args.colors > 16):
         parser.error("--colors must be between 3 and 16")
-    schemes = _generate(_image_path(args), config, args)
+    image = _image_path(args)
+    # The heavy work begins here: pipeline loads numpy, Pillow and scikit-learn.
+    from colorice.pipeline import resolve_options
+
+    options = resolve_options(_given_options(args), config.defaults)
+    schemes = _generate(image, options, config.overrides, args.quiet)
     if args.no_preview or args.quiet:
         selected = schemes[0]
     else:
@@ -280,13 +315,50 @@ def _run_image(
 
         selected = interactive_select(schemes)
     if not args.quiet:
-        from colorice.palette import validate_palette
-
-        for warning in validate_palette(selected.colors):
-            print(warning, file=sys.stderr)
+        _report_palette(selected.colors, config.overrides.colors, options.min_contrast)
     # Lines about the extraction came first, so an empty line sets this one apart.
     _save(selected, args, blank_before=True)
     return selected
+
+
+def _report_palette(
+    colors: list[str], pinned: Mapping[int, str], min_contrast: float
+) -> None:
+    """Name the colors that are hard to tell apart, or give the one reason for all.
+
+    The reason is a pinned background with no room for readable colors, or a
+    wallpaper with little or no color. Then name the pinned colors that are hard to read.
+    """
+    from colorice.palette import (
+        background_warning,
+        is_gray_palette,
+        is_mostly_gray_palette,
+        pin_warnings,
+        validate_palette,
+    )
+
+    warnings = []
+    no_room = background_warning(pinned, min_contrast=min_contrast)
+    if no_room is not None:
+        warnings.append(no_room)
+    elif is_gray_palette(colors, pinned):
+        # 16 grays have little room between them, so many are always similar.
+        status(
+            "Note: this wallpaper has no color, so the palette is gray. "
+            "Use --strength to add color.",
+            quiet=False,
+        )
+    elif is_mostly_gray_palette(colors, pinned):
+        status(
+            "Note: this wallpaper has little color, so most of the palette is gray. "
+            "Use --strength to add color.",
+            quiet=False,
+        )
+    else:
+        warnings += validate_palette(colors, pinned=pinned)
+    warnings += pin_warnings(colors, pinned, min_contrast=min_contrast)
+    for warning in warnings:
+        print(warning, file=sys.stderr)
 
 
 def _image_path(args: argparse.Namespace) -> str:
@@ -315,40 +387,43 @@ def _saved_wallpaper(path: str) -> str | None:
 
 
 def _generate(
-    image: str, config: ColoriceConfig, args: argparse.Namespace
+    image: str, options: "Options", overrides: Overrides, quiet: bool
 ) -> list[ColorScheme]:
     """One scheme per mood for image; exits with an error line when that fails."""
-    # The heavy work begins here: pipeline loads numpy, Pillow and scikit-learn.
-    from colorice.pipeline import generate, resolve_options
+    from colorice.pipeline import generate
 
-    options = resolve_options(_given_options(args), config.defaults)
     try:
-        generated = generate(image, options)
+        generated = generate(image, options, overrides)
     except ValueError as e:
         fail(str(e))
     if generated.cached:
-        status(f"Using cached extraction for {image}", args.quiet)
+        status(f"Using cached extraction for {image}", quiet)
     else:
-        status(f"Extracted colors from {image}", args.quiet)
+        status(f"Extracted colors from {image}", quiet)
+    # With a pinned background there was nothing to pick.
+    if options.mode == "auto" and overrides.background is None:
+        status(f"Picked {generated.schemes[0].mode} mode", quiet)
     return generated.schemes
 
 
 def _given_options(args: argparse.Namespace) -> dict[str, object]:
     """The run settings from the command line, by pipeline.Options field name.
 
-    A value flag that was not given is left out; the switches are always
-    included, since [defaults] has none of them.
+    One that was not given is left out. --mode wins over --light, and --strength
+    over --semantic.
     """
     moods = (
         None if args.moods is None else tuple(m.strip() for m in args.moods.split(","))
     )
+    strength = args.strength
+    if strength is None and args.semantic:
+        strength = 1.0
     settings = {
         "moods": moods,
         "n_colors": args.colors,
         "min_contrast": args.min_contrast,
-        "light": args.light,
-        "semantic": args.semantic,
-        "segment": args.segment,
+        "mode": args.mode or ("light" if args.light else None),
+        "strength": strength,
     }
     return {name: value for name, value in settings.items() if value is not None}
 
