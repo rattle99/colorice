@@ -69,9 +69,23 @@ def test_smooth_gradient_gives_distinct_colors(tmp_path):
     assert pairs.min() >= 0.04
 
 
-def test_small_patch_is_found(extractions):
-    red = srgb_to_oklab(np.array([[200, 40, 40]]) / 255)
-    assert _distances(red, extractions["sky"].colors).min() <= 0.05
+@pytest.mark.parametrize(("name", "limit"), [("blocks", 0.03), ("sky", 0.02)])
+def test_every_flat_area_is_found(extractions, name, limit):
+    """Even the red patch of the sky, which covers 1 percent of the image."""
+    areas = srgb_to_oklab(np.unique(IMAGES[name]().reshape(-1, 3), axis=0) / 255)
+    assert _distances(areas, extractions[name].colors).min(axis=1).max() <= limit
+
+
+def test_speckles_are_not_picked():
+    """120 single pixels of a far color cover 0.1 percent of the image."""
+    img = np.empty((300, 400, 3))
+    img[:, :150] = (0.20, 0.30, 0.55)
+    img[:, 150:280] = (0.75, 0.70, 0.55)
+    img[:, 280:] = (0.35, 0.50, 0.35)
+    k = np.arange(120)
+    img[k * 37 % 300, k * 101 % 400] = speckle = (1.0, 0.0, 0.9)
+    colors = _extract_array(img, N_COLORS, SEED).colors
+    assert _distances(srgb_to_oklab(np.array([speckle])), colors).min() > 0.05
 
 
 @pytest.mark.parametrize(

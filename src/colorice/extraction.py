@@ -2,9 +2,10 @@
 
 There are two kinds of candidates: the centroids of a KMeans clustering with
 more clusters than colors asked for, and the mean color of each Felzenszwalb
-region that is close to one color. A farthest-first pick over all of them keeps
-the color of a small region, and the clusters keep a smooth image, which can be
-a single region, from giving too few colors.
+region that is close to one color. A farthest-first pick over them keeps the
+color of a small region, and the clusters keep a smooth image, which can be a
+single region, from giving too few colors. The pick prefers far colors however
+little they cover, so a candidate that covers almost nothing is left out first.
 """
 
 from dataclasses import dataclass
@@ -17,11 +18,15 @@ from colorice.oklab import srgb_to_oklab
 
 # Raise this whenever the same image can give a different Extraction: it is part
 # of the cache key, so results stored by an older version are not used.
-EXTRACTION_VERSION = 1
+EXTRACTION_VERSION = 2
 
 # Largest mean Oklab distance from a region's pixels to their mean. The mean of
 # a region that spreads further is a blend the image may not contain.
 _MAX_REGION_SPREAD = 0.05
+
+# Smallest share of the pixels a candidate must cover. Smaller ones are mostly
+# blends at the edge of two areas, resize artifacts and speckles.
+_MIN_SHARE = 0.002
 
 
 # eq=False: comparing the arrays of two with == would raise, so two are equal only
@@ -102,9 +107,11 @@ def _extract_array(img: np.ndarray, n_colors: int, random_state: int) -> Extract
     pixels = srgb_to_oklab(img.reshape(-1, 3))
     cluster_colors, cluster_shares = _cluster_candidates(pixels, n_colors, random_state)
     region_colors, region_shares = _region_candidates(img, pixels)
-    candidates = [*cluster_colors, *region_colors]
-    seed_idx = int(np.argmax([*cluster_shares, *region_shares]))
-    colors = _farthest_first(candidates, n_colors, seed_idx)
+    candidates = np.concatenate([cluster_colors, region_colors])
+    shares = np.concatenate([cluster_shares, region_shares])
+    kept = _large_enough(shares, n_colors)
+    seed_idx = int(np.argmax(shares[kept]))
+    colors = _farthest_first(list(candidates[kept]), n_colors, seed_idx)
     return Extraction(
         colors=colors,
         shares=_nearest_shares(pixels, colors),
@@ -150,6 +157,16 @@ def _region_candidates(
     spreads = np.bincount(region, weights=distances) / counts
     kept = spreads <= _MAX_REGION_SPREAD
     return means[kept], counts[kept] / len(pixels)
+
+
+def _large_enough(shares: np.ndarray, n: int) -> np.ndarray:
+    """The indices, in order, of the candidates that cover at least _MIN_SHARE.
+
+    When fewer than n do, the largest of the others fill up to n.
+    """
+    count = max(n, np.count_nonzero(shares >= _MIN_SHARE))
+    largest_first = np.argsort(-shares, kind="stable")
+    return np.sort(largest_first[:count])
 
 
 def _nearest_shares(pixels: np.ndarray, colors: list[np.ndarray]) -> list[float]:
