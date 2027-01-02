@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 from colorice import pipeline
+from colorice.cache import load_cached, save_cache
 from colorice.config import Defaults
 from colorice.contrast import relative_luminance
 from colorice.paths import cache_dir
@@ -57,6 +58,20 @@ def test_second_extraction_uses_cache(image):
     cache_file.write_text(json.dumps([c.tolist() for c in first.colors]))
     _, third_cached = extract_colors(str(image), n_colors=8)
     assert not third_cached
+
+
+def test_cache_path_that_is_a_folder_is_a_miss():
+    (Path(cache_dir()) / "key.json").mkdir(parents=True)
+    assert load_cached("key") is None
+
+
+def test_unreadable_cache_file_is_a_miss(extractions):
+    save_cache("key", extractions["blocks"])
+    [cache_file] = Path(cache_dir()).iterdir()
+    cache_file.chmod(0)
+    if os.access(cache_file, os.R_OK):
+        pytest.skip("this process can read a file without read permission")
+    assert load_cached("key") is None
 
 
 @pytest.mark.parametrize(

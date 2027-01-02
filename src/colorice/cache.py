@@ -48,14 +48,11 @@ def _decode(text: str) -> Extraction:
 
 
 def load_cached(key: str) -> Extraction | None:
-    """The cached extraction, or None on a miss or when the file holds no such thing."""
-    path = _cache_path(key)
-    if not os.path.isfile(path):
-        return None
+    """The cached extraction, or None if the file is missing, unreadable or invalid."""
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(_cache_path(key), encoding="utf-8") as f:
             return _decode(f.read())
-    except (ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError):
         return None
 
 
