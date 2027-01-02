@@ -12,6 +12,7 @@ written.
 
 import importlib.resources
 import itertools
+import operator
 import re
 import tomllib
 from dataclasses import replace
@@ -19,6 +20,7 @@ from pathlib import Path
 
 import pytest
 
+from colorice.contrast import contrast_ratio
 from colorice.oklab import hex_to_oklab, oklab_lightness
 from colorice.scheme import MODES, ColorScheme
 from colorice.templates.manifest import packaged_templates
@@ -178,6 +180,12 @@ def test_editor_theme_names_the_mode(mode_scheme, name, lines):
     assert lines.format(mode_scheme.mode) in _render_bundled(mode_scheme, name)
 
 
+def _shade(text: str, name: str) -> str:
+    """The colour that a rendered editor theme gives to name, as in "let s:sel"."""
+    [color] = re.findall(rf'^{name} *= "(.*)"$', text, re.MULTILINE)
+    return color
+
+
 # The selection, and the middle of the airline bar.
 @pytest.mark.parametrize(
     ("name", "shade"),
@@ -189,12 +197,39 @@ def test_editor_theme_names_the_mode(mode_scheme, name, lines):
     ids=["neovim-colors.lua", "vim-colors.vim", "airline-theme.vim"],
 )
 def test_editor_shade_stands_out_from_the_background(mode_scheme, name, shade):
-    text = _render_bundled(mode_scheme, name)
-    [color] = re.findall(rf'^{shade} *= "(.*)"$', text, re.MULTILINE)
+    color = _shade(_render_bundled(mode_scheme, name), shade)
     shade_l, background_l = (
         oklab_lightness(hex_to_oklab(c)) for c in (color, mode_scheme.background)
     )
     assert abs(shade_l - background_l) >= 0.07
+
+
+# Faint text and the airline's middle sections have less contrast with the
+# background than color8, the brighter magenta has more than color5.
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize(
+    ("name", "shade", "compare", "slot"),
+    [
+        ("neovim-colors.lua", "local comment", operator.lt, 8),
+        ("neovim-colors.lua", "local delim", operator.lt, 8),
+        ("neovim-colors.lua", "local linenr", operator.lt, 8),
+        ("neovim-colors.lua", "local br_mag2", operator.gt, 5),
+        ("vim-colors.vim", "let s:comment", operator.lt, 8),
+        ("vim-colors.vim", "let s:delim", operator.lt, 8),
+        ("vim-colors.vim", "let s:linenr", operator.lt, 8),
+        ("vim-colors.vim", "let s:br_mag2", operator.gt, 5),
+        ("airline-theme.vim", "let s:mid_bg", operator.lt, 8),
+        ("airline-theme.vim", "let s:mid_fg", operator.lt, 8),
+    ],
+)
+def test_editor_shade_contrast_in_both_modes(
+    golden, sample_scheme, mode, name, shade, compare, slot
+):
+    palette = golden["palettes"]["blocks", "vibrant", mode, "strength 0"]
+    scheme = replace(sample_scheme, colors=palette, mode=mode)
+    color = _shade(_render_bundled(scheme, name), shade)
+    got, base = (contrast_ratio(c, scheme.background) for c in (color, palette[slot]))
+    assert compare(got, base), f"{shade} is {color}: {got:.2f} against {base:.2f}"
 
 
 def _starter_config() -> dict:

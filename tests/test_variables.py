@@ -143,10 +143,15 @@ def test_chained_manipulation_order_matters(sample_scheme):
     assert b.startswith("#") and len(b) == 7
 
 
-@pytest.mark.parametrize(("mode", "step"), [("dark", "lighten"), ("light", "darken")])
-def test_mode_and_away_follow_the_scheme(sample_scheme, mode, step):
-    """away_N is lighten_N or darken_N, alone, in a chain and with modifiers."""
+@pytest.mark.parametrize(
+    ("mode", "away", "toward"),
+    [("dark", "lighten", "darken"), ("light", "darken", "lighten")],
+)
+def test_mode_away_and_toward_follow_the_scheme(sample_scheme, mode, away, toward):
+    """Each is lighten_N or darken_N, alone, in a chain and with modifiers."""
     scheme = replace(sample_scheme, mode=mode)
     assert render(scheme, "{mode} {mode.strip}") == mode + " {mode.strip}"
-    away = "{background.away_8} {color4.saturate_5.away_8.rgb} {color4.away_8.alpha_50}"
-    assert render(scheme, away) == render(scheme, away.replace("away", step))
+    text = "{background.STEP_8} {color4.saturate_5.STEP_8.rgb} {color4.STEP_8.alpha_50}"
+    for step, same in (("away", away), ("toward", toward)):
+        got, expected = (render(scheme, text.replace("STEP", s)) for s in (step, same))
+        assert got == expected, step

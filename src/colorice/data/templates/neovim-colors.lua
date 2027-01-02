@@ -34,11 +34,11 @@ local c = {{
 local bg_dim   = "{background.away_4}"
 local bg_light = "{background.away_8}"
 local sel      = "{background.away_15}"
-local comment  = "{color8.darken_15}"
-local delim    = "{color8.darken_8}"
-local linenr   = "{color8.darken_25}"
+local comment  = "{color8.toward_15}"
+local delim    = "{color8.toward_8}"
+local linenr   = "{color8.toward_25}"
 local tab_bg   = "{background.darken_5}"
-local br_mag2  = "{color5.lighten_15}"
+local br_mag2  = "{color5.away_15}"
 
 local function hi(group, opts)
   vim.api.nvim_set_hl(0, group, opts)

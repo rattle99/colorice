@@ -21,7 +21,7 @@ from colorice.oklab import (
 from colorice.scheme import ColorScheme
 from colorice.templates.names import COLOR_NAMES
 
-_STEP = r"\.(?:lighten|darken|saturate|desaturate|away)_\d+"
+_STEP = r"\.(?:lighten|darken|saturate|desaturate|away|toward)_\d+"
 
 # Regex to find manipulation requests: a chain of steps, then alpha_N with an
 # optional .strip, or one format modifier; alpha_N may also follow the name.
@@ -35,7 +35,7 @@ _MANIPULATION_RE = re.compile(
     r")\}"
 )
 
-_MANIPULATIONS = {"lighten", "darken", "saturate", "desaturate", "away"}
+_MANIPULATIONS = {"lighten", "darken", "saturate", "desaturate", "away", "toward"}
 
 
 def _format_modifiers(name: str, hex_color: str) -> dict[str, str]:
@@ -132,8 +132,12 @@ def build_variables(
         if name in variables:
             variables.update(_format_modifiers(name, variables[name]))
 
-    # away_N leaves the background's side of the lightness range.
-    away = "darken" if scheme.mode == "light" else "lighten"
+    # away_N moves the lightness away from the background's, toward_N towards it.
+    light = scheme.mode == "light"
+    by_mode = {
+        "away": "darken" if light else "lighten",
+        "toward": "lighten" if light else "darken",
+    }
 
     # Scan template for manipulation requests and compute them lazily
     for match in _MANIPULATION_RE.finditer(template_content):
@@ -154,7 +158,7 @@ def build_variables(
         current_hex = base_hex
         for manip in manip_parts:
             op, _, amount_str = manip.partition("_")
-            op = away if op == "away" else op
+            op = by_mode.get(op, op)
             current_hex = _compute_manipulation(current_hex, op, int(amount_str))
 
         # Store the full manipulation chain result

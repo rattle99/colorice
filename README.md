@@ -230,6 +230,7 @@ Templates support Oklab color manipulation filters for deriving colors beyond th
 {color1.saturate_15}          Increase chroma by 0.15
 {color5.desaturate_10}        Decrease chroma by 0.10
 {background.away_8}           The same as lighten_8 in a dark scheme, and as darken_8 in a light scheme
+{color8.toward_15}            The same as darken_15 in a dark scheme, and as lighten_15 in a light scheme
 {color4.lighten_20.strip}     Manipulation + format modifier
 ```
 
