@@ -12,11 +12,14 @@ import subprocess
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from colorice.cli import main
 from colorice.config import load_starter_config, starter_config
 from colorice.display import preview_palette
+from colorice.extraction import Extraction
+from colorice.oklab import oklab_from_lch
 from colorice.paths import (
     cache_dir,
     config_dir,
@@ -147,6 +150,29 @@ def test_gray_wallpaper_gets_one_note(image_paths, capsys, flags, notes):
     )
     assert err.count(note) == notes
     assert "very similar" not in err
+
+
+@pytest.mark.parametrize(
+    ("hues", "has_note"),
+    [((265,), True), ((265, 25), True), ((265, 25, 145), False)],
+    ids=["five gray slots", "four gray slots", "three gray slots"],
+)
+def test_mostly_gray_palette_gets_one_note(image, monkeypatch, capsys, hues, has_note):
+    """Each hue is one of eight colors with equal shares; the others are grays."""
+    grays = [np.array([x, 0.0, 0.0]) for x in np.linspace(0.1, 0.9, 8 - len(hues))]
+    colors = grays + [oklab_from_lch(0.6, 0.12, hue) for hue in hues]
+    extraction = Extraction(colors, [1 / 8] * 8, mean_lightness=0.5)
+    monkeypatch.setattr(
+        "colorice.pipeline.extract_colors", lambda *_, **__: (extraction, False)
+    )
+    main([str(image), "--no-preview", "-o", "-"])
+    err = capsys.readouterr().err
+    note = (
+        "  Note: this wallpaper has little color, so most of the palette is gray. "
+        "Use --strength to add color.\n"
+    )
+    assert err.count(note) == int(has_note)
+    assert ("very similar" in err) is not has_note
 
 
 def test_folder_run_avoids_saved_wallpaper(

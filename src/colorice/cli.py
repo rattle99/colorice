@@ -327,11 +327,12 @@ def _report_palette(
     """Name the colors that are hard to tell apart, or give the one reason for all.
 
     The reason is a pinned background with no room for readable colors, or a
-    wallpaper with no color. Then name the pinned colors that are hard to read.
+    wallpaper with little or no color. Then name the pinned colors that are hard to read.
     """
     from colorice.palette import (
         background_warning,
         is_gray_palette,
+        is_mostly_gray_palette,
         pin_warnings,
         validate_palette,
     )
@@ -344,6 +345,12 @@ def _report_palette(
         # 16 grays have little room between them, so many are always similar.
         status(
             "Note: this wallpaper has no color, so the palette is gray. "
+            "Use --strength to add color.",
+            quiet=False,
+        )
+    elif is_mostly_gray_palette(colors, pinned):
+        status(
+            "Note: this wallpaper has little color, so most of the palette is gray. "
             "Use --strength to add color.",
             quiet=False,
         )

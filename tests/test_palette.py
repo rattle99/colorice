@@ -65,6 +65,31 @@ def test_equal_hues_are_taken_in_the_order_given():
 
 
 @pytest.mark.parametrize(
+    ("gray_share", "colored"), [(0.49, {1, 2, 3, 4, 5, 6}), (0.5, {4})]
+)
+def test_one_color_is_used_again_unless_gray_covers_half(gray_share, colored):
+    colors = [oklab_from_lch(0.2, 0, 0), oklab_from_lch(0.5, 0.15, 262)]
+    palette = assign_ansi_roles(colors, mean_lightness=0.3, gray_share=gray_share)
+    chromas = [oklab_chroma(hex_to_oklab(c)) for c in palette]
+    assert {slot for slot in range(1, 7) if chromas[slot] > 0.01} == colored
+
+
+@pytest.mark.parametrize(
+    "by_slot",
+    [{2: Lch(0.7, 0.06, 130)}, {1: Lch(0.9, 0.05, 0), 3: Lch(0.7, 0.05, 60)}],
+    ids=["one color", "two colors"],
+)
+def test_gray_slots_do_not_turn_the_weak_colors_of_a_bright_image(by_slot):
+    """The gray slots and the colors have too little room in lightness to be apart."""
+    grays = [oklab_from_lch(0.3, 0, 0), oklab_from_lch(0.95, 0, 0)]
+    colors = [oklab_from_lch(*color) for color in by_slot.values()]
+    palette = assign_ansi_roles([*grays, *colors], mean_lightness=0.9, gray_share=0.9)
+    for slot, given in by_slot.items():
+        hue = oklab_hue(hex_to_oklab(palette[slot]))
+        assert abs(shortest_hue_shift(hue, given.hue)) <= 1, slot
+
+
+@pytest.mark.parametrize(
     "mean_lightness", [0.2, 0.9], ids=["room in lightness", "hues have to turn"]
 )
 def test_copies_of_one_color_are_kept_apart(mean_lightness):

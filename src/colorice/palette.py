@@ -50,6 +50,8 @@ _SLOT_CONTRAST_ROOM = 0.5
 
 # The slots of the six colors and of the bright text.
 _COLORS, _BRIGHT_TEXT = range(1, 7), 15
+# With this many of the six gray, most of the palette is.
+_MOSTLY_GRAY_SLOTS = 4
 
 # A lightness is free when it puts the color FREE_DISTANCE from every color placed
 # before it. The free one nearest the usual place is searched for in small steps.
@@ -242,14 +244,31 @@ ANSI_SLOT_NAMES = [
 ]
 
 
-def is_gray_palette(hex_colors: list[str], pinned: Collection[int] = ()) -> bool:
-    """Whether each of color1 to color6 has equal red, green and blue.
+def _gray_flags(hex_colors: list[str], pinned: Collection[int]) -> list[bool]:
+    """For each of color1 to color6, whether it has equal red, green and blue.
 
-    A pinned one says nothing about the wallpaper, so it does not count. With all six
-    pinned the answer is no.
+    A pinned one says nothing about the wallpaper, so it is left out.
     """
-    made = [hex_colors[slot] for slot in _COLORS if slot not in pinned]
-    return bool(made) and all(len(set(hex_to_rgb255(c))) == 1 for c in made)
+    return [
+        len(set(hex_to_rgb255(hex_colors[slot]))) == 1
+        for slot in _COLORS
+        if slot not in pinned
+    ]
+
+
+def is_gray_palette(hex_colors: list[str], pinned: Collection[int] = ()) -> bool:
+    """Whether every unpinned one of color1 to color6 is gray.
+
+    With all six pinned the answer is no.
+    """
+    flags = _gray_flags(hex_colors, pinned)
+    return bool(flags) and all(flags)
+
+
+def is_mostly_gray_palette(hex_colors: list[str], pinned: Collection[int] = ()) -> bool:
+    """Whether most, but not all, of the unpinned ones of color1 to color6 are gray."""
+    flags = _gray_flags(hex_colors, pinned)
+    return _MOSTLY_GRAY_SLOTS <= sum(flags) < len(flags)
 
 
 def validate_palette(
@@ -324,6 +343,7 @@ def assign_ansi_roles(
     colors: list[np.ndarray],
     *,
     mean_lightness: float,
+    gray_share: float = 0.0,
     min_contrast: float = 7.0,
     light: bool = False,
     strength: float = 0.0,
@@ -334,6 +354,8 @@ def assign_ansi_roles(
     Args:
         mean_lightness: The image's mean Oklab lightness, which sets how dark a
                         dark background is.
+        gray_share: The part of the image that gray covers, which decides whether
+                    two color slots can take the same color.
         min_contrast: The contrast of the text with the background. The color
                       slots, the bright colors and color15 need it only up to 4.5.
         strength: How far the hue of each color slot goes from the wallpaper's (0)
@@ -357,7 +379,9 @@ def assign_ansi_roles(
         first_text = enforce_contrast(text_source, background, min_contrast)
         pinned_text = None
 
-    matched = match_slots(colors, avoid=[background, first_text], light=light)
+    matched = match_slots(
+        colors, avoid=[background, first_text], light=light, gray_share=gray_share
+    )
     slots = finish_slots(
         turn_hues(matched, strength),
         background,

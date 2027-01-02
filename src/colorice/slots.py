@@ -2,7 +2,8 @@
 
 match_slots gives each slot the wallpaper color nearest its hue, turn_hues moves
 the slots' hues toward the ANSI ones, and finish_slots makes the six readable on
-the background and keeps them apart.
+the background and keeps them apart. A slot with no color of the wallpaper is a
+gray slot: only strength gives it a color.
 """
 
 import math
@@ -30,11 +31,14 @@ _SLOTS = range(len(ANSI_HUES))
 # A color this close to the background or the text would be hard to tell from it.
 _TOO_CLOSE = 0.05
 # How far colorice.palette keeps each color it places from those before it. It is
-# defined here, because colorless slots leave this much room for the color8 that
+# defined here, because gray slots leave this much room for the color8 that
 # is placed after them, and palette imports this module.
 FREE_DISTANCE = 0.045
-# The slots of an image with no color at all are six grays, in the lightness order
-# that the six colors have by nature: blue, red, magenta, green, cyan, yellow.
+# When gray covers at least this much of an image, no two slots take the same color.
+# Otherwise one small colored area would give a gray image six shades of its color.
+_MOSTLY_GRAY_SHARE = 0.5
+# Six gray slots are in the lightness order that the six colors have by nature: blue,
+# red, magenta, green, cyan, yellow.
 _DARKEST_FIRST = (3, 0, 4, 1, 5, 2)
 # The darkest and the lightest of these grays, by light theme or not.
 _GRAY_LIGHTNESS = {False: (0.70, 0.87), True: (0.20, 0.50)}
@@ -69,20 +73,25 @@ _DIGITS = 6
 
 
 class Slots(NamedTuple):
-    """The six slots, and whether the image has no color to give them."""
+    """The six slots, and which have no color of the image: the gray slots."""
 
     colors: list[Lch]
-    colorless: bool = False
+    gray: frozenset[int] = frozenset()
 
 
 def match_slots(
-    colors: list[np.ndarray], *, avoid: list[np.ndarray], light: bool
+    colors: list[np.ndarray],
+    *,
+    avoid: list[np.ndarray],
+    light: bool,
+    gray_share: float = 0.0,
 ) -> Slots:
     """For each slot, the color nearest its hue that no other slot has taken.
 
     An exactly gray color has no hue and is never taken; one close to a color of
     avoid is taken only when there is no other. When the colors run out, a slot
-    takes the nearest one again. With no color to take, the slots are grays.
+    takes the nearest one again, or is a gray slot when gray_share, the part of the
+    image that gray covers, is large. With no color to take, all are gray slots.
     """
     chromatic = [c for c in colors if oklab_chroma(c) > 0]
     candidates = [
@@ -90,9 +99,6 @@ def match_slots(
         for c in chromatic
         if all(np.linalg.norm(c - other) > _TOO_CLOSE for other in avoid)
     ] or chromatic
-    if not candidates:
-        return Slots(_gray_slots(light), colorless=True)
-
     choices = [Lch.of(c) for c in candidates]
     nearest_first = sorted(
         (round(abs(shortest_hue_shift(choice.hue, ansi_hue)), _DIGITS), slot, index)
@@ -103,13 +109,18 @@ def match_slots(
     for _, slot, index in nearest_first:
         if slot not in taken and index not in taken.values():
             taken[slot] = index
-    for _, slot, index in nearest_first:
-        taken.setdefault(slot, index)
-    return Slots([choices[taken[slot]] for slot in _SLOTS])
+    if gray_share < _MOSTLY_GRAY_SHARE:
+        for _, slot, index in nearest_first:
+            taken.setdefault(slot, index)
+    grays = _grays(light)
+    return Slots(
+        [choices[taken[slot]] if slot in taken else grays[slot] for slot in _SLOTS],
+        gray=frozenset(slot for slot in _SLOTS if slot not in taken),
+    )
 
 
-def _gray_slots(light: bool) -> list[Lch]:
-    """Six grays, each with the hue that strength brings out."""
+def _grays(light: bool) -> list[Lch]:
+    """The gray each slot has as a gray slot, with the hue that strength brings out."""
     lightness = np.linspace(*_GRAY_LIGHTNESS[light], len(_DARKEST_FIRST))
     return [
         Lch(float(lightness[_DARKEST_FIRST.index(slot)]), 0.0, ANSI_HUES[slot])
@@ -120,18 +131,18 @@ def _gray_slots(light: bool) -> list[Lch]:
 def turn_hues(slots: Slots, strength: float) -> Slots:
     """The slots with their hues moved to the ANSI ones: not at all at 0, fully at 1.
 
-    Colorless slots have no color of the image to keep, so strength also sets their
+    Gray slots have no color of the image to keep, so strength also sets their
     chroma.
     """
     turned = [
         Lch(
-            slot.lightness,
+            color.lightness,
             strength * _QUIET_CHROMA
-            if slots.colorless
-            else max(slot.chroma, _MIN_CHROMA),
-            slot.hue + strength * shortest_hue_shift(slot.hue, ansi_hue),
+            if slot in slots.gray
+            else max(color.chroma, _MIN_CHROMA),
+            color.hue + strength * shortest_hue_shift(color.hue, ANSI_HUES[slot]),
         )
-        for slot, ansi_hue in zip(slots.colors, ANSI_HUES, strict=True)
+        for slot, color in enumerate(slots.colors)
     ]
     return slots._replace(colors=turned)
 
@@ -145,23 +156,22 @@ def finish_slots(
     shades of it, and with turned hues they would no longer follow it. Hues are
     turned only when the lightness band has no room.
 
-    Colorless slots keep their hues and their order at every strength, so that
-    their colors fade in smoothly.
+    Gray slots keep their hues, and their order when all six are gray slots, at every
+    strength, so that their colors fade in smoothly.
 
     The distances hold for the 8-bit colors. When no margin gives them, as with six
     grays, the colors are those of the usual margin.
     """
     away = -1.0 if light else 1.0
-    colorless = slots.colorless
 
     @cache
-    def limit_of(slot: Lch) -> float:
-        limit = contrast_limit(slot, background, min_contrast)
-        if not colorless:
+    def limit_of(color: Lch, in_gray_slot: bool) -> float:
+        limit = contrast_limit(color, background, min_contrast)
+        if not in_gray_slot:
             return limit
         # color8 is the gray at this limit. Lightness gives the part of the free
         # distance to it that the chroma does not give.
-        return limit + away * math.sqrt(max(FREE_DISTANCE**2 - slot.chroma**2, 0.0))
+        return limit + away * math.sqrt(max(FREE_DISTANCE**2 - color.chroma**2, 0.0))
 
     def attempt(margin: float) -> list[np.ndarray]:
         spread = _spread_and_turn(slots, limit_of, light, _needed(margin))
@@ -190,49 +200,49 @@ def _are_apart(colors: list[np.ndarray]) -> bool:
 
 
 def _spread_and_turn(
-    slots: Slots, limit_of: Callable[[Lch], float], light: bool, needed: np.ndarray
+    slots: Slots,
+    limit_of: Callable[[Lch, bool], float],
+    light: bool,
+    needed: np.ndarray,
 ) -> list[Lch]:
     """The slots spread along lightness, with hues turned as far as that needs."""
-    given, colorless = slots
-    turned = given
-    spread, shortfall = _spread(turned, limit_of, light, needed, keep_order=colorless)
+    turned = slots
+    spread, shortfall = _spread(turned, limit_of, light, needed)
     for _ in range(_MAX_TURNS):
-        if colorless or shortfall.max() <= _TOLERANCE:
+        if shortfall.max() <= _TOLERANCE:
             break
-        further = _turn_closest_apart(turned, given, shortfall)
+        further = _turn_closest_apart(turned, slots, shortfall)
         if further == turned:
             break
         turned = further
-        spread, shortfall = _spread(
-            turned, limit_of, light, needed, keep_order=colorless
-        )
+        spread, shortfall = _spread(turned, limit_of, light, needed)
     return spread
 
 
 def _spread(
-    slots: list[Lch],
-    limit_of: Callable[[Lch], float],
+    slots: Slots,
+    limit_of: Callable[[Lch, bool], float],
     light: bool,
     needed: np.ndarray,
-    *,
-    keep_order: bool,
 ) -> tuple[list[Lch], np.ndarray]:
     """The slots spread along lightness, and what every two still lack in distance."""
+    colors, gray = slots
     # A height is a lightness that grows away from the background in both modes.
     away = -1.0 if light else 1.0
     highest = away * _BAND_END[light]
-    lowest = np.array([away * limit_of(s) for s in slots])
-    given = np.array([away * s.lightness for s in slots])
+    lowest = np.array([away * limit_of(c, i in gray) for i, c in enumerate(colors)])
+    given = np.array([away * c.lightness for c in colors])
     start = np.clip(given, lowest, highest)
+    keep_order = len(gray) == len(colors)
     orders = [np.argsort(given).tolist()] if keep_order else _orders(given, start)
-    spread = _at_lightness(slots, away * start)
+    spread = _at_lightness(colors, away * start)
     gaps = np.zeros_like(needed)
     for _ in range(_MAX_PASSES):
         # The gamut gives a slot another chroma at another lightness, and so other
         # gaps. They only grow, or two passes could undo each other forever.
         gaps = np.maximum(gaps, _height_gaps(spread, needed))
         heights, has_room = _spread_heights(start, orders, gaps, lowest, highest)
-        spread = _at_lightness(slots, away * heights)
+        spread = _at_lightness(colors, away * heights)
         shortfall = needed - _distances(_in_gamut(spread))
         if shortfall.max() <= _TOLERANCE or not has_room:
             break
@@ -331,27 +341,34 @@ def _stack(
     return heights
 
 
-def _turn_closest_apart(
-    slots: list[Lch], given: list[Lch], shortfall: np.ndarray
-) -> list[Lch]:
+def _turn_closest_apart(slots: Slots, given: Slots, shortfall: np.ndarray) -> Slots:
     """The slots with the hues of the closest two that can turn one step further apart.
 
-    They stay as they are when no two can.
+    Only two that still lack distance are turned, and the slots stay as they are when
+    no such two can. A pair with a gray slot is left out: a gray has no hue of the image
+    to turn from, and to turn the other slot would move a color of the image for little
+    or no distance.
     """
+    colors = slots.colors
+    with_color = (slot for slot in _SLOTS if slot not in slots.gray)
     closest_first = sorted(
-        combinations(_SLOTS, 2), key=lambda pair: -round(shortfall[pair], _DIGITS)
+        combinations(with_color, 2), key=lambda pair: -round(shortfall[pair], _DIGITS)
     )
     for i, j in closest_first:
-        shift = round(shortest_hue_shift(slots[i].hue, slots[j].hue), _DIGITS)
+        if shortfall[i, j] <= _TOLERANCE:
+            break
+        shift = round(shortest_hue_shift(colors[i].hue, colors[j].hue), _DIGITS)
         step = _HUE_STEP if shift >= 0 else -_HUE_STEP
-        wanted = {i: slots[i].hue - step, j: slots[j].hue + step}
+        wanted = {i: colors[i].hue - step, j: colors[j].hue + step}
         allowed = {
             slot: hue
             for slot, hue in wanted.items()
-            if round(abs(hue - given[slot].hue), _DIGITS) <= _MAX_HUE_TURN
+            if round(abs(hue - given.colors[slot].hue), _DIGITS) <= _MAX_HUE_TURN
         }
         if allowed:
-            return [
-                s._replace(hue=allowed.get(slot, s.hue)) for slot, s in enumerate(slots)
+            turned = [
+                c._replace(hue=allowed.get(slot, c.hue))
+                for slot, c in enumerate(colors)
             ]
+            return slots._replace(colors=turned)
     return slots

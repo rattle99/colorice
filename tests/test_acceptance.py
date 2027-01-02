@@ -28,6 +28,7 @@ from colorice.oklab import (
     oklab_chroma,
     oklab_hue,
     shortest_hue_shift,
+    srgb_to_oklab,
 )
 from colorice.palette import snap_near_grays, validate_palette
 from colorice.slots import ANSI_HUES
@@ -124,12 +125,19 @@ def test_no_similar_colors(palettes):
 def test_slot_hues(stored, palettes, variant):
     mood, _, strength = variant
     for image, extraction in stored.items():
-        given = MoodRegistry.get(mood).transform(snap_near_grays(extraction.colors))
-        wallpaper = _hues(given)
+        snapped = snap_near_grays(extraction.colors)
+        wallpaper = _hues(MoodRegistry.get(mood).transform(snapped))
         if STRENGTHS[strength] == 0 and not wallpaper:
             continue
-        slots = _hues(hex_to_oklab(c) for c in palettes[(image, *variant)][1:7])
-        assert len(slots) == 6, image
+        colored = [c for c in palettes[(image, *variant)][1:7] if not _all_gray([c])]
+        slots = _hues(hex_to_oklab(c) for c in colored)
+        # When gray covers at least half of the image, the slots that its few colours do
+        # not fill are exactly gray at strength 0.
+        shares = zip(snapped, extraction.shares, strict=True)
+        gray_share = sum(share for c, share in shares if oklab_chroma(c) == 0)
+        few_colors = gray_share >= 0.5 and len(wallpaper) < 6
+        has_gray_slots = few_colors and STRENGTHS[strength] == 0
+        assert 0 < len(slots) < 6 if has_gray_slots else len(slots) == 6, image
         if STRENGTHS[strength] == 1:
             assert max(_ansi_gaps(palettes[(image, *variant)])) <= 5, image
         elif STRENGTHS[strength] == 0:
@@ -180,10 +188,28 @@ def test_quiet_colors_fade_in_smoothly_on_a_gray_image(stored, mood, mode):
         steps = np.diff([colors[slot][0] for slot in (4, 1, 5, 2, 6, 3)])
         # At strength 0 only the lightness tells them apart.
         assert min(steps) > (0.03 if strength == 0 else 0), (strength, palette)
+        # A gray slot is never turned. The rest of the gap is the rounding to 8-bit
+        # colours, which is large for the little chroma of a low strength.
+        assert strength == 0 or max(_ansi_gaps(palette)) <= 12, (strength, palette)
         to_color8 = [np.linalg.norm(colors[8] - slot) for slot in colors[1:7]]
         assert min(to_color8) >= 0.035, (strength, palette)
         contrasts = [contrast_ratio(c, palette[0]) for c in palette[1:7]]
         assert min(contrasts) >= 4.4, (strength, palette)
+
+
+def test_one_small_color_on_a_gray_image_stays_one_accent():
+    """A flat blue on 5 percent of the gray image, extracted here."""
+    img = IMAGES["gray"]()[::4, ::4] / 255
+    img[30:60, 70:94] = blue = (0.16, 0.35, 0.78)
+    extraction = _extract_array(img, N_COLORS, random_state=42)
+    palette = palette_of(extraction)
+    assert [s for s in range(1, 7) if not _all_gray([palette[s]])] == [4], palette
+    _assert_slots_apart(palette, "strength 0")
+    # Another hue would not take the blue further from the grays.
+    given = srgb_to_oklab(np.array([blue]))[0]
+    [hue] = _hues([hex_to_oklab(palette[4])])
+    assert abs(shortest_hue_shift(hue, oklab_hue(given))) <= 5, palette
+    assert max(_ansi_gaps(palette_of(extraction, strength=1.0))) <= 5
 
 
 @pytest.mark.parametrize(

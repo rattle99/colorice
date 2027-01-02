@@ -10,13 +10,10 @@ import pytest
 from golden_helpers import IMAGES, STRENGTHS, VARIANTS, image_pixels, palette_of
 
 # A last-digit floating-point difference between platforms can move a channel
-# across a rounding edge: one step. For two stored palettes of the dark image in light
-# mode (vibrant at strength 0.5, warm at strength 1) one step in a channel of color4
-# or color6 would change the margin the slots are spread with, and so move other
-# colours by up to 14 steps. Those values are at least 0.64 of a step from their
-# rounding edges, so a last digit does not reach them. Checked for every palette by
-# moving the results of cbrt, arctan2, cos, sin, sqrt and the sRGB power, except exact
-# zeros, one unit in the last place.
+# across a rounding edge: one step. In no stored palette would one step in a channel
+# of a slot change the margin the slots are spread with, which would move other
+# colours further. Checked for every palette by moving the results of cbrt, arctan2,
+# cos, sin, sqrt and the sRGB power, except exact zeros, one unit in the last place.
 MAX_CHANNEL_STEP = 1
 # Oklab distance a stable extraction may move.
 STABLE_DISTANCE = 0.02

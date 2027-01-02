@@ -14,6 +14,7 @@ from colorice.config import Defaults, Overrides
 from colorice.contrast import is_dark_background
 from colorice.extraction import Extraction, extract
 from colorice.moods import BaseMood, MoodRegistry
+from colorice.oklab import oklab_chroma
 from colorice.palette import assign_ansi_roles, snap_near_grays
 from colorice.scheme import ColorScheme, check_wallpaper
 
@@ -77,9 +78,15 @@ def build_palette(
     pinned: Mapping[int, str] | None = None,
 ) -> list[str]:
     """One mood's 16 hex colours from an image's Extraction."""
+    colors = snap_near_grays(extraction.colors)
     return assign_ansi_roles(
-        mood.transform(snap_near_grays(extraction.colors)),
+        mood.transform(colors),
         mean_lightness=extraction.mean_lightness,
+        gray_share=sum(
+            share
+            for color, share in zip(colors, extraction.shares, strict=True)
+            if oklab_chroma(color) == 0
+        ),
         min_contrast=min_contrast,
         light=light,
         strength=strength,
